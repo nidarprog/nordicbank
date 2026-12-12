@@ -1,0 +1,131 @@
+# NordicBank on Kubernetes: k3s in a container, with Argo CD and Kargo. Nothing to install but Docker:
+#   docker compose -f compose.k8s.yaml up -d --build
+#   docker compose -f compose.k8s.yaml logs -f deploy     (until it prints the addresses)
+# Or .\k8s.ps1 / sh k8s.sh, which does both. Stop compose.yaml's stack first: both use the same host ports.
+# Docker needs about 8 GB of memory for it.
+#
+# The deploy step builds the images with compose.yaml's build settings, pushes them to the local registry and
+# packages backend/deploy/helm/nordicbank into the local chart repository. Kargo sees the new build and promotes
+# it to the dev stage, and Argo CD rolls it out. Run the deploy step again after a change:
+#   docker compose -f compose.k8s.yaml run --rm deploy
+name: nordicbank-k8s
+
+services:
+  # Where the deploy step pushes the images, and k3s and Kargo pull them from.
+  registry:
+    image: registry:3.1.4@sha256:638d463b27fba27db23aede408d3460dbf887a5062d5035d05cfeea5505df1e7
+    volumes:
+      - registry-data:/var/lib/registry
+    ports:
+      - "127.0.0.1:5001:5000"
+    networks:
+      k8s:
+        ipv4_address: 172.31.250.10
+
+  # A plain Helm chart repository: the deploy step writes the packaged charts and index.yaml, nginx serves them
+  # to Argo CD and Kargo.
+  charts:
+    image: nginxinc/nginx-unprivileged:1.30.6-alpine@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03
+    volumes:
+      - charts:/usr/share/nginx/html:ro
+    networks:
+      k8s:
+        ipv4_address: 172.31.250.11
+
+  # One Kubernetes node. Privileged, since it runs the cluster's containers inside it. The ports are the stack's
+  # own, the same as compose.yaml's, plus Argo CD and Kargo.
+  k3s:
+    image: rancher/k3s:v1.37.3-k3s1@sha256:80bfd663457d6bab8f12c97a6023bd681ceca2a3e9de8279e995665a33a2b956
+    # The same node name every time. A new one after the container is made again would leave the pods and the
+    # volumes on a node that is gone.
+    hostname: k3s
+    command:
+      - server
+      - --node-name=k3s
+      - --disable=traefik
+      # Nothing here uses them, and the node has little to spare.
+      - --disable=metrics-server
+      - --tls-san=k3s
+    privileged: true
+    tmpfs:
+      - /run
+      - /var/run
+    ulimits:
+      nproc: 65535
+      nofile:
+        soft: 65535
+        hard: 65535
+    environment:
+      K3S_KUBECONFIG_OUTPUT: /output/kubeconfig.yaml
+      K3S_KUBECONFIG_MODE: "644"
+    volumes:
+      - k3s-data:/var/lib/rancher/k3s
+      - kubeconfig:/output
+      - ./backend/deploy/k3s/registries.yaml:/etc/rancher/k3s/registries.yaml:ro
+    networks:
+      k8s:
+        ipv4_address: 172.31.250.2
+    ports:
+      - "127.0.0.1:3000:3000"
+      - "127.0.0.1:3001:3001"
+      - "127.0.0.1:3003:3003"
+      - "127.0.0.1:8443:8443"
+      - "127.0.0.1:8081:8081"
+      - "127.0.0.1:8082:8082"
+      - "127.0.0.1:8200:8200"
+      - "127.0.0.1:8025:8025"
+      - "127.0.0.1:8090:8090"
+      - "127.0.0.1:16686:16686"
+      - "127.0.0.1:5432:5432"
+      - "127.0.0.1:6379:6379"
+      - "127.0.0.1:29092:29092"
+      - "127.0.0.1:9443:9443"
+      - "127.0.0.1:9444:443"
+    healthcheck:
+      test: ["CMD", "kubectl", "get", "--raw", "/readyz"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+    restart: unless-stopped
+
+  # Installs Argo CD and Kargo the first time, then builds, pushes and rolls out. See backend/deploy/deploy.sh.
+  deploy:
+    build:
+      context: ./backend/deploy/tools
+    image: nordicbank/k8s-tools:local
+    entrypoint: ["bash", "/repo/backend/deploy/deploy.sh"]
+    command: ["up"]
+    environment:
+      # Without the build attestation, which has a timestamp in it, an image that didn't change keeps its digest.
+      BUILDX_NO_DEFAULT_ATTESTATIONS: "1"
+      # local builds here; github follows what CI published for this repository.
+      SOURCE: ${NORDICBANK_SOURCE:-local}
+      GITHUB_REPOSITORY: ${NORDICBANK_GITHUB:-nidarprog/nordicbank}
+    depends_on:
+      k3s:
+        condition: service_healthy
+      registry:
+        condition: service_started
+      charts:
+        condition: service_started
+    volumes:
+      # To build the images and push them to the registry.
+      - /var/run/docker.sock:/var/run/docker.sock
+      - .:/repo:ro
+      - charts:/charts
+      - kubeconfig:/kubeconfig:ro
+    networks:
+      - k8s
+    restart: "no"
+
+networks:
+  k8s:
+    ipam:
+      config:
+        - subnet: 172.31.250.0/24
+
+volumes:
+  registry-data:
+  charts:
+  k3s-data:
+  kubeconfig:

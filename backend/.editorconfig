@@ -1,0 +1,12 @@
+# The Kotlin style for ktlint. Here and not only at the top, so the backend builds the same on its own, as in
+# the gradle container, which only gets backend/.
+[*.{kt,kts}]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+indent_style = space
+indent_size = 4
+trim_trailing_whitespace = true
+ktlint_code_style = intellij_idea
+max_line_length = 120
+ktlint_function_naming_ignore_when_annotated_with = Composable

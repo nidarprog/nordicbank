@@ -1,0 +1,25 @@
+# Argo CD for the local cluster. Only what Kargo and the app of apps need: no Dex, no notifications.
+dex:
+  enabled: false
+notifications:
+  enabled: false
+configs:
+  params:
+    # Kargo's promotions show up quicker.
+    timeout.reconciliation: 30s
+# The chart's probes give up after a second. On a laptop the node is short of CPU while the stack starts, and
+# they kept restarting the server and the repo server, which stopped every sync.
+server:
+  livenessProbe: &patient
+    timeoutSeconds: 10
+    periodSeconds: 20
+    failureThreshold: 6
+  readinessProbe: *patient
+  service:
+    # On https://localhost:9443, through k3s's load balancer.
+    type: LoadBalancer
+    servicePortHttp: 9080
+    servicePortHttps: 9443
+repoServer:
+  livenessProbe: *patient
+  readinessProbe: *patient

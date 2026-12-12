@@ -1,0 +1,109 @@
+# The alerts. contact-points.yaml says who gets them.
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: nordicbank
+    folder: NordicBank
+    interval: 1m
+    rules:
+      - uid: outbox-backlog
+        title: Outboxen tømmes ikke
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: 'max(nordicbank_outbox_pending)'
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [10] }
+        for: 5m
+        noDataState: OK
+        execErrState: Error
+        labels: { severity: warning }
+        annotations:
+          summary: 'Over 10 betalingshendelser har ventet i 5 minutter. Sjekk at account-service når Kafka.'
+      - uid: reconciliation-mismatch
+        title: Avvik mellom account-service og hovedboka
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: 'max(nordicbank_reconciliation_mismatches)'
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+        for: 2m
+        noDataState: OK
+        execErrState: Error
+        labels: { severity: warning }
+        annotations:
+          summary: 'Avstemmingen fant kontoer som ikke stemmer. Se /health/reconciliation på ledger-service.'
+      - uid: dead-letters
+        title: Hendelser på dead letter topic
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: 'sum(increase(nordicbank_ledger_dead_letters_total[10m]))'
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+        for: 0s
+        noDataState: OK
+        execErrState: Error
+        labels: { severity: warning }
+        annotations:
+          summary: 'Hovedboka kunne ikke bokføre en betaling. Se docker compose run --rm dlt-replay list.'
+      - uid: server-errors
+        title: Mange 5xx-svar
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: 'sum by (job) (rate(http_server_request_duration_seconds_count{http_response_status_code=~"5.."}[5m])) / sum by (job) (rate(http_server_request_duration_seconds_count[5m]))'
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0.05] }
+        for: 5m
+        noDataState: OK
+        execErrState: Error
+        labels: { severity: warning }
+        annotations:
+          summary: 'Over 5 prosent av kallene til {{ $labels.job }} gir 5xx.'

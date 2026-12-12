@@ -1,0 +1,155 @@
+{{- /*
+Keycloak in production mode: HTTPS only, strict hostname. Tokens carry the public issuer; the services reach it
+inside the cluster at keycloak:8443. The secrets the realms are imported with come from OpenBao.
+*/ -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: keycloak
+  labels:
+    {{- include "nb.labels" "keycloak" | nindent 4 }}
+  annotations:
+    {{- include "nb.wave" 2 | nindent 4 }}
+spec:
+  type: {{ include "nb.serviceType" . }}
+  selector:
+    {{- include "nb.selector" "keycloak" | nindent 4 }}
+  ports:
+    - name: https
+      port: {{ .Values.ports.keycloak }}
+      targetPort: 8443
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: keycloak
+  labels:
+    {{- include "nb.labels" "keycloak" | nindent 4 }}
+  annotations:
+    {{- include "nb.wave" 2 | nindent 4 }}
+spec:
+  progressDeadlineSeconds: 1800
+  replicas: 1
+  # One at a time: the realm import at start isn't meant for two that start together.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "nb.selector" "keycloak" | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "nb.labels" "keycloak" | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        fsGroup: 2000
+      initContainers:
+        {{- include "nb.baoToolsInit" . | nindent 8 }}
+      containers:
+        - name: keycloak
+          image: {{ .Values.thirdParty.keycloak }}
+          command:
+            - bash
+            - /opt/bao/with-secrets.sh
+            - KC_DB_PASSWORD=keycloak/db#password
+            - KC_BOOTSTRAP_ADMIN_PASSWORD=keycloak/admin#password
+            - GRAFANA_OAUTH_CLIENT_SECRET=grafana/oauth#secret
+            - KARI_PASSWORD=test-users#kari
+            - OLA_PASSWORD=test-users#ola
+            - DRIFT_ADMIN_PASSWORD=test-users#drift-admin
+            - STOTTE_PASSWORD=test-users#stotte
+            - TILSYN_PASSWORD=test-users#tilsyn
+            - STOTTE_OTP=test-users#stotte-otp
+            - TILSYN_OTP=test-users#tilsyn-otp
+            - BANKID_CLIENT_SECRET=bankid#client-secret
+            - BANKID_TEST_PASSWORD=test-users#bankid
+            - --
+            - /opt/keycloak/bin/kc.sh
+          args: ["start", "--import-realm"]
+          securityContext:
+            allowPrivilegeEscalation: false
+          env:
+            {{- include "nb.openbaoEnv" . | nindent 12 }}
+            - name: BAO_ROLE
+              value: keycloak
+            - name: BAO_CLIENT_CERT
+              value: /certs/keycloak.crt
+            - name: BAO_CLIENT_KEY
+              value: /certs/keycloak.key
+            - name: KC_DB
+              value: postgres
+            - name: KC_DB_URL
+              value: jdbc:postgresql://postgres:5432/keycloak?sslmode=verify-full&sslrootcert=/certs/ca.crt
+            - name: KC_DB_USERNAME
+              value: keycloak
+            - name: KC_HOSTNAME
+              value: {{ .Values.public.keycloak }}
+            - name: KC_HOSTNAME_BACKCHANNEL_DYNAMIC
+              value: "true"
+            - name: KC_HTTP_ENABLED
+              value: "false"
+            - name: KC_HTTPS_PORT
+              value: "8443"
+            - name: KC_HTTPS_CERTIFICATE_FILE
+              value: /certs/keycloak.crt
+            - name: KC_HTTPS_CERTIFICATE_KEY_FILE
+              value: /certs/keycloak.key
+            - name: KC_TRUSTSTORE_PATHS
+              value: /certs/ca.crt
+            - name: KC_HEALTH_ENABLED
+              value: "true"
+            - name: KC_HTTP_MANAGEMENT_SCHEME
+              value: http
+            - name: KC_BOOTSTRAP_ADMIN_USERNAME
+              value: admin
+            - name: BANKID_ISSUER
+              value: {{ .Values.bankid.issuer }}
+            - name: BANKID_AUTHORIZATION_URL
+              value: {{ .Values.bankid.authorizationUrl }}
+            - name: BANKID_TOKEN_URL
+              value: {{ .Values.bankid.tokenUrl }}
+            - name: BANKID_JWKS_URL
+              value: {{ .Values.bankid.jwksUrl }}
+            - name: BANKID_CLIENT_ID
+              value: {{ .Values.bankid.clientId }}
+            - name: BANKID_SCOPE
+              value: {{ .Values.bankid.scope }}
+          ports:
+            - containerPort: 8443
+            - containerPort: 9000
+          startupProbe:
+            httpGet:
+              path: /health/started
+              port: 9000
+            periodSeconds: 10
+            failureThreshold: 90
+            timeoutSeconds: 5
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: 9000
+            periodSeconds: 10
+            timeoutSeconds: 10
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /health/live
+              port: 9000
+            periodSeconds: 20
+            timeoutSeconds: 10
+            failureThreshold: 6
+          resources:
+            {{- toYaml .Values.resources.keycloak | nindent 12 }}
+          volumeMounts:
+            - name: realms
+              mountPath: /opt/keycloak/data/import
+              readOnly: true
+            {{- include "nb.certsMount" . | nindent 12 }}
+            {{- include "nb.baoToolsMount" . | nindent 12 }}
+      volumes:
+        - name: realms
+          configMap:
+            name: keycloak-realms
+        {{- include "nb.certsVolume" "keycloak" | nindent 8 }}
+        {{- include "nb.baoToolsVolumes" . | nindent 8 }}

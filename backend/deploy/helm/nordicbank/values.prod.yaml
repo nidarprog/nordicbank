@@ -1,0 +1,30 @@
+# prod: only gets a build someone promotes by hand from test. No demo data, more copies, more room for the
+# data, and the reconciliation runs less often. It stays inside the cluster; reach it with kubectl
+# port-forward.
+exposeOnHost: false
+demoData: false
+
+replicas:
+  accountService: 3
+  ledgerService: 1
+  customerPortal: 1
+  web: 2
+
+reconciliationIntervalSeconds: "60"
+
+storage:
+  postgres: 20Gi
+  kafka: 20Gi
+  openbao: 1Gi
+  prometheus: 10Gi
+
+resources:
+  java:
+    requests: {cpu: 500m, memory: 768Mi}
+    limits: {memory: 1536Mi}
+  keycloak:
+    requests: {cpu: 500m, memory: 1Gi}
+    limits: {memory: 2Gi}
+  kafka:
+    requests: {cpu: 500m, memory: 1Gi}
+    limits: {memory: 2Gi}

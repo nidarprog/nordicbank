@@ -1,0 +1,5 @@
+# Kargo for the local cluster. The admin password hash and signing key come from the deploy step.
+api:
+  service:
+    # On https://localhost:9444, through k3s's load balancer (port 443 in the cluster).
+    type: LoadBalancer

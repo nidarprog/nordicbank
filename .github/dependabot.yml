@@ -1,0 +1,34 @@
+# Everything is pinned (versions, image digests, action commits), so nothing moves by itself. Dependabot
+# opens a PR when something new is out, and CI with e2e has to pass before it goes in.
+version: 2
+updates:
+  - package-ecosystem: gradle
+    directory: /backend
+    schedule:
+      interval: weekly
+    groups:
+      gradle:
+        patterns: ["*"]
+
+  - package-ecosystem: npm
+    directories: [/frontend/web, /frontend/support, /frontend/tests]
+    schedule:
+      interval: weekly
+    groups:
+      npm:
+        patterns: ["*"]
+
+  - package-ecosystem: docker
+    directories: [/backend, /frontend/web, /frontend/support, /frontend/tests]
+    schedule:
+      interval: weekly
+
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: weekly
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

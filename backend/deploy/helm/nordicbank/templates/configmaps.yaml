@@ -1,0 +1,42 @@
+{{- /*
+The files from backend/infra, the same ones compose.yaml mounts. The deploy step copies backend/infra into the
+chart's files/ before it packages it, so there is one copy of each in the repository.
+*/ -}}
+{{- $configs := dict
+  "openbao-config" "files/infra/openbao/server.hcl"
+  "openbao-policies" "files/infra/openbao/policies/*.hcl"
+  "postgres-init" "files/infra/postgres/init/*"
+  "postgres-hba" "files/infra/postgres/pg_hba.conf"
+  "redis-start" "files/infra/redis/start.sh"
+  "kafka-setup" "files/infra/kafka/setup.sh"
+  "keycloak-realms" "files/infra/keycloak/*.json"
+  "otel-agent" "files/infra/otel/agent.yaml"
+  "jaeger-config" "files/infra/jaeger/config.yaml"
+  "prometheus-config" "files/infra/prometheus/*.yml"
+  "grafana-dashboards" "files/infra/grafana/dashboards/*"
+  "grafana-dashboard-providers" "files/infra/grafana/provisioning/dashboards/*"
+  "grafana-datasources" "files/infra/grafana/provisioning/datasources/*"
+  "grafana-alerting" "files/infra/grafana/provisioning/alerting/*"
+}}
+{{- range $name := keys $configs | sortAlpha }}
+{{- $files := $.Files.Glob (get $configs $name) }}
+{{- if not $files }}{{ fail (printf "no files for %s; run the deploy step, which copies backend/infra into files/" $name) }}{{ end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+  labels:
+    app.kubernetes.io/part-of: nordicbank
+data:
+  {{- $files.AsConfig | nindent 2 }}
+{{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: openbao-scripts
+  labels:
+    app.kubernetes.io/part-of: nordicbank
+data:
+  {{- (.Files.Glob "files/infra/openbao/*.sh").AsConfig | nindent 2 }}

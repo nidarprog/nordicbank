@@ -1,0 +1,108 @@
+{{- /*
+The way a build moves. The warehouse watches the nordicbank chart in the chart repository, and our images in the
+registry unless the chart names them itself (imagesFromChart); a new chart version or digest is new freight. Each enabled environment is a Stage that takes its
+freight from the one before it, and promoting points that environment's Application at the freight.
+*/ -}}
+{{- $images := list
+  (dict "key" "accountService" "name" "account-service")
+  (dict "key" "ledgerService" "name" "ledger-service")
+  (dict "key" "customerPortal" "name" "customer-portal")
+  (dict "key" "web" "name" "web")
+  (dict "key" "supportWeb" "name" "support-web") -}}
+apiVersion: kargo.akuity.io/v1alpha1
+kind: Project
+metadata:
+  name: nordicbank
+  annotations:
+    # Kargo makes the namespace the rest goes in.
+    argocd.argoproj.io/sync-wave: "-1"
+---
+apiVersion: kargo.akuity.io/v1alpha1
+kind: ProjectConfig
+metadata:
+  name: nordicbank
+  namespace: nordicbank
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  promotionPolicies:
+    {{- range .Values.environments }}
+    {{- if and .enabled .autoPromote }}
+    - stageSelector:
+        name: {{ .name }}
+      autoPromotionEnabled: true
+    {{- end }}
+    {{- end }}
+---
+apiVersion: kargo.akuity.io/v1alpha1
+kind: Warehouse
+metadata:
+  name: builds
+  namespace: nordicbank
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  interval: 1m
+  subscriptions:
+    {{- if not .Values.imagesFromChart }}
+    {{- range $images }}
+    - image:
+        repoURL: {{ $.Values.registry }}/nordicbank/{{ .name }}
+        imageSelectionStrategy: Digest
+        constraint: latest
+        insecureSkipTLSVerify: true
+    {{- end }}
+    {{- end }}
+    - chart:
+        repoURL: {{ .Values.chartRepo }}
+        name: nordicbank
+{{- $previous := "" }}
+{{- range .Values.environments }}
+{{- if .enabled }}
+---
+apiVersion: kargo.akuity.io/v1alpha1
+kind: Stage
+metadata:
+  name: {{ .name }}
+  namespace: nordicbank
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  requestedFreight:
+    - origin:
+        kind: Warehouse
+        name: builds
+      sources:
+        {{- if $previous }}
+        stages:
+          - {{ $previous }}
+        {{- else }}
+        direct: true
+        {{- end }}
+  promotionTemplate:
+    spec:
+      steps:
+        - uses: argocd-update
+          # On a new cluster Argo CD's own first sync runs first and can take half an hour on a laptop,
+          # and this step waits for it before it can roll out the build.
+          retry:
+            timeout: 1h
+          config:
+            apps:
+              - name: nordicbank-{{ .name }}
+                sources:
+                  - repoURL: {{ $.Values.chartRepo }}
+                    chart: nordicbank
+                    desiredRevision: ${{ "{{" }} chartFrom("{{ $.Values.chartRepo }}", "nordicbank").Version {{ "}}" }}
+                    updateTargetRevision: true
+                    {{- if not $.Values.imagesFromChart }}
+                    helm:
+                      images:
+                        {{- range $images }}
+                        - key: images.{{ .key }}.digest
+                          value: ${{ "{{" }} imageFrom("{{ $.Values.registry }}/nordicbank/{{ .name }}").Digest {{ "}}" }}
+                        {{- end }}
+                    {{- end }}
+{{- $previous = .name }}
+{{- end }}
+{{- end }}

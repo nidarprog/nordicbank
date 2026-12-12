@@ -1,0 +1,475 @@
+/* Colours as variables, so dark mode only changes them. data-theme is set when the customer has chosen,
+   otherwise the operating system decides. */
+:root {
+  --text: #1d2733;
+  --muted: #55616d;
+  --bg: #f4f6f8;
+  --surface: #ffffff;
+  --border: #d5dbe1;
+  --line: #e3e8ec;
+  --input-border: #c3ccd5;
+  --brand: #0b3d63;
+  --brand-hover: #145687;
+  --brand-text: #ffffff;
+  --heading: #0b3d63;
+  --ok: #1d7a3a;
+  --problem: #b3261e;
+  --warn-bg: #fff8e5;
+  --warn-border: #e8d49a;
+  --row-hover: #f0f4f8;
+
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  color: var(--text);
+  background: var(--bg);
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --text: #e3e8ee;
+    --muted: #9aa6b2;
+    --bg: #11171d;
+    --surface: #1a222b;
+    --border: #2c3742;
+    --line: #26303a;
+    --input-border: #3a4652;
+    --brand: #3b82c4;
+    --brand-hover: #5596d1;
+    --heading: #8cc0ee;
+    --ok: #5cc27b;
+    --problem: #f2867e;
+    --warn-bg: #2e2914;
+    --warn-border: #5c5226;
+    --row-hover: #222c36;
+    color-scheme: dark;
+  }
+}
+
+:root[data-theme='dark'] {
+  --text: #e3e8ee;
+  --muted: #9aa6b2;
+  --bg: #11171d;
+  --surface: #1a222b;
+  --border: #2c3742;
+  --line: #26303a;
+  --input-border: #3a4652;
+  --brand: #3b82c4;
+  --brand-hover: #5596d1;
+  --heading: #8cc0ee;
+  --ok: #5cc27b;
+  --problem: #f2867e;
+  --warn-bg: #2e2914;
+  --warn-border: #5c5226;
+  --row-hover: #222c36;
+  color-scheme: dark;
+}
+
+body {
+  margin: 0;
+}
+
+.page {
+  max-width: 900px;
+  margin: 0 auto;
+  padding: 0 1rem 3rem;
+}
+
+header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+h1 {
+  font-size: 1.4rem;
+  color: var(--heading);
+}
+
+h2 {
+  font-size: 1.15rem;
+  margin-top: 1.8rem;
+}
+
+.user {
+  display: flex;
+  gap: 1rem;
+  align-items: center;
+}
+
+.tabs {
+  display: flex;
+  gap: 0.2rem;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 0.5rem;
+  overflow-x: auto;
+}
+
+.tabs a {
+  padding: 0.6rem 0.9rem;
+  color: var(--muted);
+  text-decoration: none;
+  border-bottom: 3px solid transparent;
+  white-space: nowrap;
+}
+
+.tabs a:hover {
+  color: var(--text);
+}
+
+.tabs a.active {
+  color: var(--heading);
+  border-bottom-color: var(--brand);
+  font-weight: 600;
+}
+
+button,
+.button {
+  font: inherit;
+  padding: 0.45rem 1rem;
+  border: 1px solid var(--brand);
+  border-radius: 4px;
+  background: var(--brand);
+  color: var(--brand-text);
+  cursor: pointer;
+  text-decoration: none;
+  display: inline-block;
+}
+
+button:hover,
+.button:hover {
+  background: var(--brand-hover);
+}
+
+button.secondary {
+  background: transparent;
+  color: var(--text);
+  border-color: var(--input-border);
+}
+
+button.secondary:hover {
+  background: var(--row-hover);
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  background: var(--surface);
+}
+
+th,
+td {
+  text-align: left;
+  padding: 0.6rem 0.8rem;
+  border-bottom: 1px solid var(--line);
+}
+
+th {
+  font-weight: 600;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+tr.clickable {
+  cursor: pointer;
+}
+
+tr.clickable:hover,
+tr.clickable:focus {
+  background: var(--row-hover);
+  outline: none;
+}
+
+.amount {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.iban {
+  font-family: ui-monospace, monospace;
+}
+
+.ok {
+  color: var(--ok);
+}
+
+.problem {
+  color: var(--problem);
+}
+
+.note {
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 1rem;
+}
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.card-name {
+  font-weight: 600;
+}
+
+.card .iban {
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.card-balance {
+  font-size: 1.4rem;
+  font-variant-numeric: tabular-nums;
+  margin-top: 0.4rem;
+}
+
+.card-ledger {
+  font-size: 0.85rem;
+}
+
+.total {
+  margin-top: 1rem;
+}
+
+.payment {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.8rem 1rem;
+  background: var(--surface);
+  padding: 1rem;
+  border-radius: 6px;
+}
+
+.payment label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.payment input,
+.payment select {
+  font: inherit;
+  padding: 0.45rem;
+  border: 1px solid var(--input-border);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--text);
+}
+
+.payment button {
+  grid-column: 1 / -1;
+  justify-self: start;
+}
+
+.step-up {
+  background: var(--warn-bg);
+  border: 1px solid var(--warn-border);
+  padding: 0.6rem 1rem;
+  margin-top: 1rem;
+}
+
+.choice {
+  display: flex;
+  gap: 1.5rem;
+  background: var(--surface);
+  padding: 1rem;
+  border-radius: 6px;
+}
+
+.choice label {
+  display: flex;
+  gap: 0.4rem;
+  align-items: center;
+  cursor: pointer;
+}
+
+.receipt dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.6rem 1.5rem;
+  background: var(--surface);
+  padding: 1.2rem;
+  border-radius: 6px;
+  margin: 0;
+}
+
+.receipt dt {
+  color: var(--muted);
+}
+
+.receipt dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.amount-big {
+  font-size: 1.3rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.actions {
+  display: flex;
+  gap: 0.6rem;
+  margin-top: 1rem;
+}
+
+/* Money that came in while the page was open. */
+.notices {
+  position: fixed;
+  right: 1rem;
+  bottom: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  max-width: min(26rem, calc(100vw - 2rem));
+  z-index: 10;
+}
+
+.notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--ok);
+  border-radius: 6px;
+  padding: 0.7rem 0.9rem;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 15%);
+}
+
+.notice .iban {
+  font-size: 0.85rem;
+}
+
+/* A request from customer support, or support looking right now. Stays at the top until it is answered. */
+.support {
+  border: 1px solid var(--warn-border);
+  border-left: 4px solid var(--brand);
+  border-radius: 6px;
+  background: var(--warn-bg);
+  padding: 0.8rem 1rem;
+  margin: 1rem 0;
+}
+
+.support-request + .support-request {
+  border-top: 1px solid var(--border);
+  margin-top: 0.6rem;
+  padding-top: 0.6rem;
+}
+
+.support .actions {
+  margin-top: 0.5rem;
+}
+
+/* Phones: one column, and tables marked .stack become one block per row with the column name before each
+   value. */
+@media (max-width: 640px) {
+  .page {
+    padding: 0 0.6rem 2rem;
+  }
+
+  .payment {
+    grid-template-columns: 1fr;
+  }
+
+  .payment button {
+    justify-self: stretch;
+  }
+
+  .choice {
+    flex-direction: column;
+    gap: 0.8rem;
+  }
+
+  table.stack thead {
+    display: none;
+  }
+
+  table.stack,
+  table.stack tbody,
+  table.stack tr,
+  table.stack td {
+    display: block;
+    width: 100%;
+    box-sizing: border-box;
+  }
+
+  table.stack tr {
+    border-bottom: 1px solid var(--border);
+    padding: 0.4rem 0;
+  }
+
+  table.stack td {
+    border: none;
+    padding: 0.2rem 0.8rem;
+    text-align: right;
+  }
+
+  table.stack td::before {
+    content: attr(data-label);
+    float: left;
+    color: var(--muted);
+    font-size: 0.85rem;
+  }
+}
+
+/* Printing a receipt gives only the receipt. */
+@media print {
+  :root {
+    --text: #000000;
+    --muted: #444444;
+    --bg: #ffffff;
+    --surface: #ffffff;
+    color-scheme: light;
+  }
+
+  header button,
+  .no-print {
+    display: none;
+  }
+
+  .receipt dl {
+    border: 1px solid #999999;
+  }
+}
+
+/* The support app. */
+.request-form {
+  display: grid;
+  gap: 0.6rem;
+  max-width: 28rem;
+}
+.request-form label {
+  display: grid;
+  gap: 0.2rem;
+}
+.status-granted {
+  color: var(--ok);
+}
+.status-denied,
+.status-expired {
+  color: var(--muted);
+}
+.audit-details {
+  font-size: 0.85rem;
+  color: var(--muted);
+  word-break: break-all;
+}

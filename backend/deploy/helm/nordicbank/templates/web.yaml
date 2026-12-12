@@ -1,0 +1,85 @@
+{{- /* The customer portal's web page: nginx serves the React app and passes the API calls on to customer-portal. */ -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+  labels:
+    {{- include "nb.labels" "web" | nindent 4 }}
+  annotations:
+    {{- include "nb.wave" 5 | nindent 4 }}
+spec:
+  selector:
+    {{- include "nb.selector" "web" | nindent 4 }}
+  ports:
+    - name: https
+      port: 8443
+---
+{{ include "nb.publicService" (dict "root" $ "name" "web" "port" .Values.ports.web "targetPort" 8443) }}
+{{- if gt (int .Values.replicas.web) 1 }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: web
+  labels:
+    {{- include "nb.labels" "web" | nindent 4 }}
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      {{- include "nb.selector" "web" | nindent 6 }}
+{{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  labels:
+    {{- include "nb.labels" "web" | nindent 4 }}
+  annotations:
+    {{- include "nb.wave" 5 | nindent 4 }}
+spec:
+  progressDeadlineSeconds: 1800
+  replicas: {{ .Values.replicas.web }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      {{- include "nb.selector" "web" | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "nb.labels" "web" | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsUser: 101
+        runAsNonRoot: true
+        fsGroup: 2000
+      containers:
+        - name: web
+          image: {{ include "nb.image" (dict "root" . "name" "web") }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          ports:
+            - containerPort: 8443
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8443
+              scheme: HTTPS
+            periodSeconds: 10
+            timeoutSeconds: 10
+            failureThreshold: 6
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 128Mi}
+          volumeMounts:
+            {{- include "nb.certsMount" . | nindent 12 }}
+      volumes:
+        {{- include "nb.certsVolume" "web" | nindent 8 }}

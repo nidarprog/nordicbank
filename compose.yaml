@@ -1,0 +1,931 @@
+# NordicBank local environment. Start everything with:  docker compose up --build -d --wait
+# All ports bind to 127.0.0.1 only. The passwords are made the first time and kept in OpenBao, not in .env.
+# Everything is HTTPS with certificates from a local CA that certs-init makes; see backend/infra/certs/make-certs.sh.
+name: nordicbank
+
+# Every Java container that calls another over HTTPS trusts only the local CA.
+x-trust-local-ca: &trust-local-ca
+  JAVA_TOOL_OPTIONS: >-
+    -Djavax.net.ssl.trustStore=/certs/truststore.p12
+
+# The services run with the OpenTelemetry agent. backend/infra/otel/agent.yaml says what it sends and where: traces to
+# Jaeger and metrics to Prometheus, both over TLS with the service's own certificate, and no health checks.
+# OTEL_SERVICE_NAME is set per service. Logs stay in the container's output.
+x-telemetry: &telemetry
+  JAVA_TOOL_OPTIONS: >-
+    -javaagent:/app/agent/opentelemetry-javaagent.jar
+    -Djavax.net.ssl.trustStore=/certs/truststore.p12
+  OTEL_CONFIG_FILE: /etc/otel/agent.yaml
+
+# The services serve HTTPS on 8443 with their own certificate.
+x-https: &https
+  HTTPS_PORT: 8443
+  TLS_KEYSTORE: /certs/server.p12
+  TLS_STORE_PASSWORD_FILE: /certs/store-password
+
+# Containers that get their passwords from OpenBao start through backend/infra/openbao/with-secrets.sh, from the
+# bao-tools volume. It logs in with the container's certificate, puts the secrets in the environment and
+# starts the image's own command. See backend/infra/openbao/policies for what each one may read.
+x-openbao: &openbao
+  BAO_ADDR: https://openbao:8200
+  BAO_CACERT: /certs/ca.crt
+
+services:
+  # Only takes TLS from outside its own container; see backend/infra/postgres/pg_hba.conf.
+  postgres:
+    image: postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+    command:
+      - postgres
+      - -c
+      - ssl=on
+      - -c
+      - ssl_cert_file=/certs/postgres.crt
+      - -c
+      - ssl_key_file=/certs/postgres.key
+      - -c
+      - hba_file=/etc/postgresql/pg_hba.conf
+    # Runs as root until the image's entrypoint hands over to 999, so it can read its key to log in to OpenBao.
+    # OpenBao's own password is only there until OpenBao has changed it.
+    entrypoint:
+      - sh
+      - /opt/bao/with-secrets.sh
+      - POSTGRES_PASSWORD=postgres#superuser
+      - KEYCLOAK_DB_PASSWORD=keycloak/db#password
+      - ?OPENBAO_DB_PASSWORD=openbao/bootstrap#password
+      - --
+      - docker-entrypoint.sh
+    depends_on:
+      openbao-init:
+        condition: service_completed_successfully
+    environment:
+      <<: *openbao
+      BAO_ROLE: postgres
+      BAO_CLIENT_CERT: /certs/postgres.crt
+      BAO_CLIENT_KEY: /certs/postgres.key
+      POSTGRES_USER: nordicbank
+      POSTGRES_DB: nordicbank
+    volumes:
+      - postgres-data:/var/lib/postgresql
+      - ./backend/infra/postgres/init:/docker-entrypoint-initdb.d:ro
+      - ./backend/infra/postgres/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
+      - certs-postgres:/certs:ro
+      - bao-tools:/opt/bao:ro
+    ports:
+      - "127.0.0.1:5432:5432"
+    healthcheck:
+      # Over TCP, so it isn't ready while the init scripts run on a server that only listens on the socket.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U nordicbank -d nordicbank"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # Makes a local CA, the servers' certificates and one client certificate per service the first time.
+  # Every container only gets the volume with its own key.
+  certs-init:
+    image: apache/kafka:4.3.2@sha256:852a0d49fc4e656b022e7f23785411802c9a088c78a7c5e39f33969de9c227a7
+    user: "0"
+    entrypoint: ["sh", "/make-certs.sh"]
+    environment:
+      # Set it to make a new CA and new certificates on the next start, after docker compose down.
+      RENEW_CERTS: ${RENEW_CERTS:-}
+    volumes:
+      - ./backend/infra/certs/make-certs.sh:/make-certs.sh:ro
+      - certs-keycloak:/out/keycloak
+      - certs-kafka:/out/kafka
+      - certs-redis:/out/redis
+      - certs-postgres:/out/postgres
+      - certs-account-service:/out/account-service
+      - certs-ledger-service:/out/ledger-service
+      - certs-customer-portal:/out/customer-portal
+      - certs-dlt-replay:/out/dlt-replay
+      - certs-e2e:/out/e2e
+      - certs-playwright:/out/playwright
+      - certs-kafka-ui:/out/kafka-ui
+      - certs-jaeger:/out/jaeger
+      - certs-prometheus:/out/prometheus
+      - certs-grafana:/out/grafana
+      - certs-mailpit:/out/mailpit
+      - certs-openbao:/out/openbao
+      - certs-openbao-init:/out/openbao-init
+      - certs-web:/out/web
+      - certs-support-portal:/out/support-portal
+      - certs-support-web:/out/support-web
+    restart: "no"
+
+  # The secrets manager, a fork of HashiCorp Vault. The UI is on https://localhost:8200/ui; get a token for it
+  # with: docker compose run --rm openbao-init token
+  openbao:
+    image: &openbao-image openbao/openbao:2.7.3@sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9
+    user: "100"
+    entrypoint: ["bao", "server", "-config=/etc/openbao/server.hcl"]
+    depends_on:
+      certs-init:
+        condition: service_completed_successfully
+    environment:
+      BAO_ADDR: https://localhost:8200
+      BAO_CACERT: /certs/ca.crt
+    volumes:
+      - ./backend/infra/openbao/server.hcl:/etc/openbao/server.hcl:ro
+      - openbao-data:/openbao/file
+      - certs-openbao:/certs:ro
+    ports:
+      - "127.0.0.1:8200:8200"
+    healthcheck:
+      # 0 only when it is unsealed.
+      test: ["CMD", "bao", "status"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  # Initialises OpenBao the first time and unseals it on every start, makes the secrets that are missing and
+  # sets up the policies and the cert login. The unseal key is on a volume only this container has.
+  openbao-init:
+    image: *openbao-image
+    user: "0"
+    entrypoint: ["sh", "/setup.sh"]
+    command: ["setup"]
+    depends_on:
+      openbao:
+        condition: service_started
+    volumes:
+      - ./backend/infra/openbao/setup.sh:/setup.sh:ro
+      - ./backend/infra/openbao/with-secrets.sh:/with-secrets.sh:ro
+      - ./backend/infra/openbao/policies:/policies:ro
+      - openbao-unseal:/unseal
+      - bao-tools:/tools
+      - certs-openbao-init:/certs:ro
+    restart: "no"
+
+  # Once Postgres is up, OpenBao takes over its own database user and makes the services' users from then on.
+  openbao-database:
+    image: *openbao-image
+    user: "0"
+    entrypoint: ["sh", "/setup.sh"]
+    command: ["database"]
+    depends_on:
+      openbao:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./backend/infra/openbao/setup.sh:/setup.sh:ro
+      - openbao-unseal:/unseal:ro
+      - certs-openbao-init:/certs:ro
+    restart: "no"
+
+  # TLS only. Every service logs in with its client certificate as the user named in it; see backend/infra/redis/start.sh.
+  redis:
+    image: redis:8.12.0@sha256:56a1737794e36c3ebe8a4544a8ab421af3ab1a6488fb2238aec228c404933fed
+    user: redis
+    command: ["sh", "/start.sh"]
+    depends_on:
+      certs-init:
+        condition: service_completed_successfully
+    volumes:
+      - ./backend/infra/redis/start.sh:/start.sh:ro
+      - certs-redis:/certs:ro
+    ports:
+      - "127.0.0.1:6379:6379"
+    healthcheck:
+      # Redis's own certificate has no Redis user, so NOAUTH is the answer when Redis is up.
+      test:
+        - CMD-SHELL
+        - >-
+          redis-cli --tls --cacert /certs/ca.crt --cert /certs/redis.crt --key /certs/redis.key -h localhost ping
+          | grep -q NOAUTH
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  kafka:
+    image: apache/kafka:4.3.2@sha256:852a0d49fc4e656b022e7f23785411802c9a088c78a7c5e39f33969de9c227a7
+    depends_on:
+      certs-init:
+        condition: service_completed_successfully
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      # Services and the host log in with a client certificate on INTERNAL and EXTERNAL; the name in it is the user.
+      # BROKER and CONTROLLER are plaintext and only listen on localhost inside this container: the broker itself
+      # and kafka-init use them.
+      KAFKA_LISTENERS: BROKER://localhost:9091,INTERNAL://:9092,CONTROLLER://localhost:9093,EXTERNAL://:29092
+      KAFKA_ADVERTISED_LISTENERS: BROKER://localhost:9091,INTERNAL://kafka:9092,EXTERNAL://localhost:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: BROKER:PLAINTEXT,CONTROLLER:PLAINTEXT,INTERNAL:SSL,EXTERNAL:SSL
+      KAFKA_INTER_BROKER_LISTENER_NAME: BROKER
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_SSL_KEYSTORE_TYPE: PEM
+      KAFKA_SSL_KEYSTORE_LOCATION: /certs/kafka.pem
+      KAFKA_SSL_TRUSTSTORE_TYPE: PEM
+      KAFKA_SSL_TRUSTSTORE_LOCATION: /certs/ca.crt
+      KAFKA_SSL_CLIENT_AUTH: required
+      # CN=account-service becomes User:account-service.
+      KAFKA_SSL_PRINCIPAL_MAPPING_RULES: RULE:^CN=([^,]+)$$/$$1/,DEFAULT
+      # Nothing is allowed without an ACL. The plaintext listeners log in as ANONYMOUS, which may do anything.
+      KAFKA_AUTHORIZER_CLASS_NAME: org.apache.kafka.metadata.authorizer.StandardAuthorizer
+      KAFKA_SUPER_USERS: User:ANONYMOUS
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_HEAP_OPTS: "-Xms256m -Xmx512m"
+      # On a volume, so docker compose down keeps the topics like it keeps Postgres. The audit copy and the
+      # payment events would otherwise be gone while the database still has them.
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+    volumes:
+      - certs-kafka:/certs:ro
+      - kafka-data:/var/lib/kafka/data
+    ports:
+      - "127.0.0.1:29092:29092"
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9091 > /dev/null 2>&1"]
+      interval: 10s
+      timeout: 20s
+      retries: 20
+      start_period: 15s
+
+  # Creates topics and ACLs. Shares Kafka's network so it can use the localhost-only listener.
+  kafka-init:
+    image: apache/kafka:4.3.2@sha256:852a0d49fc4e656b022e7f23785411802c9a088c78a7c5e39f33969de9c227a7
+    network_mode: "service:kafka"
+    depends_on:
+      kafka:
+        condition: service_healthy
+    entrypoint: ["bash", "/scripts/setup.sh"]
+    volumes:
+      - ./backend/infra/kafka:/scripts:ro
+    restart: "no"
+
+  kafka-ui:
+    image: kafbat/kafka-ui:v1.5.1@sha256:c0585fdfed6a9b8adedc3b0965113d4a84f292d61e58a2c7dcc603394defb7d1
+    # BusyBox's wget in the health check leaves its TLS helper behind for PID 1 to reap. The app doesn't, so
+    # without an init they pile up until Docker can't start new processes.
+    init: true
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+    environment:
+      KAFKA_CLUSTERS_0_NAME: nordicbank-local
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+      KAFKA_CLUSTERS_0_PROPERTIES_SECURITY_PROTOCOL: SSL
+      KAFKA_CLUSTERS_0_PROPERTIES_SSL_TRUSTSTORE_TYPE: PEM
+      KAFKA_CLUSTERS_0_PROPERTIES_SSL_TRUSTSTORE_LOCATION: /certs/ca.crt
+      KAFKA_CLUSTERS_0_PROPERTIES_SSL_KEYSTORE_TYPE: PEM
+      KAFKA_CLUSTERS_0_PROPERTIES_SSL_KEYSTORE_LOCATION: /certs/client.pem
+      SERVER_SSL_ENABLED: "true"
+      SERVER_SSL_CERTIFICATE: /certs/client.pem
+      SERVER_SSL_CERTIFICATE_PRIVATE_KEY: /certs/client.pem
+    volumes:
+      - certs-kafka-ui:/certs:ro
+    ports:
+      - "127.0.0.1:8090:8080"
+    healthcheck:
+      # BusyBox's wget has no option for the CA, but the OpenSSL under it reads SSL_CERT_FILE.
+      test: ["CMD-SHELL", "SSL_CERT_FILE=/certs/ca.crt wget -q -O /dev/null https://localhost:8080/actuator/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+
+  jaeger:
+    image: jaegertracing/jaeger:2.23.0@sha256:3823829974ccfc2485d2e48b165579091f32295022ae80ca49704e2f4834116e
+    command: ["--config", "/etc/jaeger/config.yaml"]
+    depends_on:
+      certs-init:
+        condition: service_completed_successfully
+    volumes:
+      - ./backend/infra/jaeger/config.yaml:/etc/jaeger/config.yaml:ro
+      - certs-jaeger:/certs:ro
+    ports:
+      - "127.0.0.1:16686:16686"
+
+  # Keeps the services' metrics for two days. Not published to the host: everything it serves needs a client
+  # certificate, so Grafana is the way in. See backend/infra/prometheus/web.yml.
+  prometheus:
+    image: prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --web.config.file=/etc/prometheus/web.yml
+      - --web.enable-otlp-receiver
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=2d
+    depends_on:
+      certs-init:
+        condition: service_completed_successfully
+    volumes:
+      - ./backend/infra/prometheus:/etc/prometheus:ro
+      - certs-prometheus:/certs:ro
+      - prometheus-data:/prometheus
+
+  # Dashboards for the metrics in Prometheus, on https://localhost:3001. The data source and the dashboard
+  # come from backend/infra/grafana, so nothing has to be set up by hand. The only way in is a Keycloak login with one
+  # of the grafana client's roles: no login form, no basic auth, and customers are turned away.
+  grafana:
+    image: grafana/grafana:13.2.7@sha256:9fd7619deb8923fc422f2183c3f82fc8dc2f668fd2b54b087336f597cfd92b0d
+    entrypoint:
+      - sh
+      - /opt/bao/with-secrets.sh
+      - GF_SECURITY_ADMIN_PASSWORD=grafana/admin#password
+      - GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET=grafana/oauth#secret
+      - --
+      - /run.sh
+    depends_on:
+      openbao-init:
+        condition: service_completed_successfully
+      prometheus:
+        condition: service_started
+      mailpit:
+        condition: service_healthy
+    environment:
+      <<: *openbao
+      BAO_ROLE: grafana
+      BAO_CLIENT_CERT: /certs/client.crt
+      BAO_CLIENT_KEY: /certs/client.key
+      GF_SERVER_PROTOCOL: https
+      GF_SERVER_CERT_FILE: /certs/client.crt
+      GF_SERVER_CERT_KEY: /certs/client.key
+      GF_SERVER_ROOT_URL: https://localhost:3001
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_COOKIE_SECURE: "true"
+      GF_SECURITY_DISABLE_GRAVATAR: "true"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_AUTH_BASIC_ENABLED: "false"
+      GF_AUTH_OAUTH_AUTO_LOGIN: "true"
+      GF_AUTH_GENERIC_OAUTH_ENABLED: "true"
+      GF_AUTH_GENERIC_OAUTH_NAME: Keycloak
+      GF_AUTH_GENERIC_OAUTH_CLIENT_ID: grafana
+      GF_AUTH_GENERIC_OAUTH_SCOPES: openid profile
+      GF_AUTH_GENERIC_OAUTH_USE_PKCE: "true"
+      # The browser goes to Keycloak's public address. Grafana itself talks to it inside Docker.
+      GF_AUTH_GENERIC_OAUTH_AUTH_URL: https://localhost:8443/realms/nordicbank/protocol/openid-connect/auth
+      GF_AUTH_GENERIC_OAUTH_TOKEN_URL: https://keycloak:8443/realms/nordicbank/protocol/openid-connect/token
+      GF_AUTH_GENERIC_OAUTH_API_URL: https://keycloak:8443/realms/nordicbank/protocol/openid-connect/userinfo
+      GF_AUTH_GENERIC_OAUTH_LOGIN_ATTRIBUTE_PATH: preferred_username
+      GF_AUTH_GENERIC_OAUTH_EMAIL_ATTRIBUTE_PATH: email
+      # No role, no Grafana. Kari and Ola have none.
+      GF_AUTH_GENERIC_OAUTH_ROLE_ATTRIBUTE_PATH: >-
+        contains(roles[*], 'admin') && 'Admin' || contains(roles[*], 'viewer') && 'Viewer' || ''
+      GF_AUTH_GENERIC_OAUTH_ROLE_ATTRIBUTE_STRICT: "true"
+      GF_AUTH_GENERIC_OAUTH_ALLOW_SIGN_UP: "true"
+      GF_AUTH_SIGNOUT_REDIRECT_URL: >-
+        https://localhost:8443/realms/nordicbank/protocol/openid-connect/logout?client_id=grafana&post_logout_redirect_uri=https%3A%2F%2Flocalhost%3A3001%2Flogin
+      # Nothing is fetched from or sent to grafana.com.
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      # Alerts go by mail to Mailpit, over STARTTLS. Go reads the CA to trust from SSL_CERT_FILE.
+      GF_SMTP_ENABLED: "true"
+      GF_SMTP_HOST: mailpit:1025
+      GF_SMTP_FROM_ADDRESS: grafana@nordicbank.local
+      GF_SMTP_FROM_NAME: NordicBank Grafana
+      GF_SMTP_STARTTLS_POLICY: MandatoryStartTLS
+      SSL_CERT_FILE: /certs/ca.crt
+    volumes:
+      - ./backend/infra/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./backend/infra/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - certs-grafana:/certs:ro
+      - bao-tools:/opt/bao:ro
+    ports:
+      - "127.0.0.1:3001:3000"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "--cacert", "/certs/ca.crt", "https://localhost:3000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+
+  # Catches the mail Grafana sends when an alert fires, so you can read it on https://localhost:8025. Nothing
+  # leaves the machine: Mailpit never sends mail on. Messages are kept in memory.
+  mailpit:
+    image: axllent/mailpit:v1.34.1@sha256:1c0beb8db617aa61841cfcbb166529a6c246f606059038e3b0bf08d609fbfb3d
+    # BusyBox's wget in the health check leaves its TLS helper behind for PID 1 to reap. The app doesn't, so
+    # without an init they pile up until Docker can't start new processes.
+    init: true
+    user: "65534"
+    command:
+      - --smtp-tls-cert=/certs/mailpit.crt
+      - --smtp-tls-key=/certs/mailpit.key
+      - --smtp-require-starttls
+      - --smtp-auth-accept-any
+      - --ui-tls-cert=/certs/mailpit.crt
+      - --ui-tls-key=/certs/mailpit.key
+      - --disable-version-check
+      - --block-remote-css-and-fonts
+    depends_on:
+      certs-init:
+        condition: service_completed_successfully
+    volumes:
+      - certs-mailpit:/certs:ro
+    ports:
+      - "127.0.0.1:8025:8025"
+    healthcheck:
+      test: ["CMD-SHELL", "SSL_CERT_FILE=/certs/ca.crt wget -q -O /dev/null https://localhost:8025/livez"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.2@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3
+    # Production mode: HTTPS only, strict hostname. The management port (health) stays plain HTTP inside the
+    # container, since it isn't published and the health check can't do TLS.
+    command: ["start", "--import-realm"]
+    # The secrets the realms are imported with come from OpenBao. For real BankID, put the client secret it
+    # gives you in OpenBao: bao kv put -mount=secret bankid client-secret=...
+    entrypoint:
+      - bash
+      - /opt/bao/with-secrets.sh
+      - KC_DB_PASSWORD=keycloak/db#password
+      - KC_BOOTSTRAP_ADMIN_PASSWORD=keycloak/admin#password
+      - GRAFANA_OAUTH_CLIENT_SECRET=grafana/oauth#secret
+      - KARI_PASSWORD=test-users#kari
+      - OLA_PASSWORD=test-users#ola
+      - DRIFT_ADMIN_PASSWORD=test-users#drift-admin
+      - STOTTE_PASSWORD=test-users#stotte
+      - TILSYN_PASSWORD=test-users#tilsyn
+      - STOTTE_OTP=test-users#stotte-otp
+      - TILSYN_OTP=test-users#tilsyn-otp
+      - BANKID_CLIENT_SECRET=bankid#client-secret
+      - BANKID_TEST_PASSWORD=test-users#bankid
+      - --
+      - /opt/keycloak/bin/kc.sh
+    depends_on:
+      postgres:
+        condition: service_healthy
+      certs-init:
+        condition: service_completed_successfully
+    environment:
+      <<: *openbao
+      BAO_ROLE: keycloak
+      BAO_CLIENT_CERT: /certs/keycloak.crt
+      BAO_CLIENT_KEY: /certs/keycloak.key
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak?sslmode=verify-full&sslrootcert=/certs/ca.crt
+      KC_DB_USERNAME: keycloak
+      # Tokens carry this public issuer; services reach Keycloak internally at keycloak:8443.
+      KC_HOSTNAME: https://localhost:8443
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      KC_HTTP_ENABLED: "false"
+      KC_HTTPS_PORT: 8443
+      KC_HTTPS_CERTIFICATE_FILE: /certs/keycloak.crt
+      KC_HTTPS_CERTIFICATE_KEY_FILE: /certs/keycloak.key
+      # For Postgres and the clients' JWKS URLs.
+      KC_TRUSTSTORE_PATHS: /certs/ca.crt
+      KC_HEALTH_ENABLED: "true"
+      KC_HTTP_MANAGEMENT_SCHEME: http
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      # BankID login. Left as they are, they point at the simulator realm bankid-sim in this Keycloak. For real
+      # BankID, set them in .env to what the BankID OIDC provider (or a broker like Signicat) gives you.
+      BANKID_ISSUER: ${BANKID_ISSUER:-https://localhost:8443/realms/bankid-sim}
+      BANKID_AUTHORIZATION_URL: ${BANKID_AUTHORIZATION_URL:-https://localhost:8443/realms/bankid-sim/protocol/openid-connect/auth}
+      BANKID_TOKEN_URL: ${BANKID_TOKEN_URL:-https://keycloak:8443/realms/bankid-sim/protocol/openid-connect/token}
+      BANKID_JWKS_URL: ${BANKID_JWKS_URL:-https://keycloak:8443/realms/bankid-sim/protocol/openid-connect/certs}
+      BANKID_CLIENT_ID: ${BANKID_CLIENT_ID:-nordicbank}
+      BANKID_SCOPE: ${BANKID_SCOPE:-openid}
+    volumes:
+      - ./backend/infra/keycloak/nordicbank-realm.json:/opt/keycloak/data/import/nordicbank-realm.json:ro
+      - ./backend/infra/keycloak/bankid-sim-realm.json:/opt/keycloak/data/import/bankid-sim-realm.json:ro
+      - certs-keycloak:/certs:ro
+      - bao-tools:/opt/bao:ro
+    ports:
+      - "127.0.0.1:8443:8443"
+    healthcheck:
+      test:
+        - CMD
+        - bash
+        - -c
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/9000 &&
+          printf 'GET /health/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3 &&
+          head -n 1 <&3 | grep -q ' 200'
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+
+  account-service:
+    build:
+      context: ./backend
+      args:
+        MODULE: services/account-service
+    image: nordicbank/account-service:local
+    depends_on:
+      jaeger:
+        condition: service_started
+      prometheus:
+        condition: service_started
+      openbao-database:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+    environment:
+      <<: [*https, *telemetry]
+      OTEL_SERVICE_NAME: account-service
+      DATABASE_URL: jdbc:postgresql://postgres:5432/accounts?sslmode=verify-full&sslrootcert=/certs/ca.crt
+      # The database user comes from OpenBao and lasts an hour; the service gets a new one before then.
+      OPENBAO_ADDR: https://openbao:8200
+      DEMO_DATA: "true"
+      JWT_ISSUER: https://localhost:8443/realms/nordicbank
+      JWT_JWKS_URL: https://keycloak:8443/realms/nordicbank/protocol/openid-connect/certs
+      JWT_AUDIENCE: account-service
+      PUBLIC_BASE_URL: https://localhost:8081
+      REDIS_URL: rediss://redis:6379
+      REDIS_CA_FILE: /certs/ca.crt
+      REDIS_CERT_FILE: /certs/client.pem
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      KAFKA_CA_FILE: /certs/ca.crt
+      KAFKA_CERT_FILE: /certs/client.pem
+      # Payments above this (in øre) need a login from the last STEP_UP_MAX_AGE_SECONDS.
+      STEP_UP_THRESHOLD_MINOR: ${STEP_UP_THRESHOLD_MINOR:-1000000}
+      STEP_UP_MAX_AGE_SECONDS: ${STEP_UP_MAX_AGE_SECONDS:-300}
+    volumes:
+      - certs-account-service:/certs:ro
+      - ./backend/infra/otel/agent.yaml:/etc/otel/agent.yaml:ro
+    ports:
+      - "127.0.0.1:8081:8443"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "--cacert", "/certs/ca.crt", "https://localhost:8443/health/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 10s
+
+  ledger-service:
+    build:
+      context: ./backend
+      args:
+        MODULE: services/ledger-service
+    image: nordicbank/ledger-service:local
+    depends_on:
+      jaeger:
+        condition: service_started
+      prometheus:
+        condition: service_started
+      openbao-database:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+    environment:
+      <<: [*https, *telemetry]
+      OTEL_SERVICE_NAME: ledger-service
+      DATABASE_URL: jdbc:postgresql://postgres:5432/ledger?sslmode=verify-full&sslrootcert=/certs/ca.crt
+      # The database user comes from OpenBao and lasts an hour; the service gets a new one before then.
+      OPENBAO_ADDR: https://openbao:8200
+      DEMO_DATA: "true"
+      JWT_ISSUER: https://localhost:8443/realms/nordicbank
+      JWT_JWKS_URL: https://keycloak:8443/realms/nordicbank/protocol/openid-connect/certs
+      JWT_AUDIENCE: ledger-service
+      PUBLIC_BASE_URL: https://localhost:8082
+      REDIS_URL: rediss://redis:6379
+      REDIS_CA_FILE: /certs/ca.crt
+      REDIS_CERT_FILE: /certs/client.pem
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      KAFKA_CA_FILE: /certs/ca.crt
+      KAFKA_CERT_FILE: /certs/client.pem
+      # The reconciliation job logs in as the ledger's own client and reads every balance from account-service.
+      KEYCLOAK_URL: https://keycloak:8443
+      ACCOUNT_SERVICE_URL: https://account-service:8443
+      ACCOUNT_SERVICE_PUBLIC_URL: https://localhost:8081
+      RECONCILIATION_INTERVAL_SECONDS: ${RECONCILIATION_INTERVAL_SECONDS:-30}
+    volumes:
+      - certs-ledger-service:/certs:ro
+      - ./backend/infra/otel/agent.yaml:/etc/otel/agent.yaml:ro
+    ports:
+      - "127.0.0.1:8082:8443"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "--cacert", "/certs/ca.crt", "https://localhost:8443/health/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 10s
+
+  # The portal's backend (BFF), an API for the web page: logs the customer in with Keycloak and keeps the tokens.
+  # The browser only gets a session cookie. It isn't published; the browser reaches it through web.
+  customer-portal:
+    build:
+      context: ./backend
+      args:
+        MODULE: services/customer-portal
+    image: nordicbank/customer-portal:local
+    depends_on:
+      jaeger:
+        condition: service_started
+      prometheus:
+        condition: service_started
+      redis:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+      account-service:
+        condition: service_healthy
+      ledger-service:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+    environment:
+      <<: [*https, *telemetry]
+      OTEL_SERVICE_NAME: customer-portal
+      OIDC_ISSUER: https://localhost:8443/realms/nordicbank
+      KEYCLOAK_URL: https://keycloak:8443
+      OIDC_REDIRECT_URI: https://localhost:3000/callback
+      ACCOUNT_SERVICE_URL: https://account-service:8443
+      ACCOUNT_SERVICE_PUBLIC_URL: https://localhost:8081
+      LEDGER_SERVICE_URL: https://ledger-service:8443
+      LEDGER_SERVICE_PUBLIC_URL: https://localhost:8082
+      SECURE_COOKIES: "true"
+      REDIS_URL: rediss://redis:6379
+      REDIS_CA_FILE: /certs/ca.crt
+      REDIS_CERT_FILE: /certs/client.pem
+      # Reads the payment events to tell customers when money comes in.
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      KAFKA_CA_FILE: /certs/ca.crt
+      KAFKA_CERT_FILE: /certs/client.pem
+    volumes:
+      - certs-customer-portal:/certs:ro
+      - ./backend/infra/otel/agent.yaml:/etc/otel/agent.yaml:ro
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "--cacert", "/certs/ca.crt", "https://localhost:8443/health/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 10s
+
+  # The customer portal's web page (frontend/web) on https://localhost:3000. nginx serves the React app and
+  # passes /api, /login, /callback and /logout on to customer-portal.
+  web:
+    build:
+      context: ./frontend/web
+    image: nordicbank/web:local
+    depends_on:
+      customer-portal:
+        condition: service_healthy
+    volumes:
+      - certs-web:/certs:ro
+    ports:
+      - "127.0.0.1:3000:8443"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "--cacert", "/certs/ca.crt", "https://localhost:8443/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # The support app's backend: the portal backend again, with PORTAL_STAFF=true. It logs staff in with their
+  # password and a one-time code through its own Keycloak client and only has the support and supervision pages.
+  # account-service decides what they may see. Not published; the browser reaches it through support-web.
+  support-portal:
+    build:
+      context: ./backend
+      args:
+        MODULE: services/customer-portal
+    image: nordicbank/customer-portal:local
+    depends_on:
+      redis:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+      account-service:
+        condition: service_healthy
+    environment:
+      <<: [*https, *telemetry]
+      OTEL_SERVICE_NAME: support-portal
+      PORTAL_STAFF: "true"
+      OIDC_ISSUER: https://localhost:8443/realms/nordicbank
+      KEYCLOAK_URL: https://keycloak:8443
+      OIDC_CLIENT_ID: support-portal
+      OIDC_REDIRECT_URI: https://localhost:3003/callback
+      ACCOUNT_SERVICE_URL: https://account-service:8443
+      ACCOUNT_SERVICE_PUBLIC_URL: https://localhost:8081
+      SECURE_COOKIES: "true"
+      REDIS_URL: rediss://redis:6379
+      REDIS_CA_FILE: /certs/ca.crt
+      REDIS_CERT_FILE: /certs/client.pem
+      REDIS_KEY_PREFIX: support
+    volumes:
+      - certs-support-portal:/certs:ro
+      - ./backend/infra/otel/agent.yaml:/etc/otel/agent.yaml:ro
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "--cacert", "/certs/ca.crt", "https://localhost:8443/health/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 10s
+
+  # The support app's page (frontend/support) on https://localhost:3003, in front of support-portal.
+  support-web:
+    build:
+      context: ./frontend/support
+    image: nordicbank/support-web:local
+    depends_on:
+      support-portal:
+        condition: service_healthy
+    volumes:
+      - certs-support-web:/certs:ro
+    ports:
+      - "127.0.0.1:3003:8443"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "--cacert", "/certs/ca.crt", "https://localhost:8443/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # The tests. None of them is started by "up". Run all of them, one after the other, with:
+  #   docker compose --profile test run --rm --build tests
+  # It starts the stack if it isn't running, then runs e2e, Playwright and the Gradle build, and stops at the
+  # first that fails. Their output: docker compose --profile test logs --tail 300 e2e playwright gradle
+
+  # The end-to-end checks against the running stack. On its own: docker compose run --rm --use-aliases e2e
+  # --use-aliases lets Keycloak reach it as "e2e" to fetch the fintech client's key.
+  e2e:
+    profiles: [test]
+    build:
+      context: ./backend
+      args:
+        MODULE: tools/e2e
+    image: nordicbank/e2e:local
+    entrypoint:
+      - sh
+      - /opt/bao/with-secrets.sh
+      - KARI_PASSWORD=test-users#kari
+      - OLA_PASSWORD=test-users#ola
+      - DRIFT_ADMIN_PASSWORD=test-users#drift-admin
+      - STOTTE_PASSWORD=test-users#stotte
+      - TILSYN_PASSWORD=test-users#tilsyn
+      - STOTTE_OTP=test-users#stotte-otp
+      - TILSYN_OTP=test-users#tilsyn-otp
+      - BANKID_TEST_PASSWORD=test-users#bankid
+      - GRAFANA_ADMIN_PASSWORD=grafana/admin#password
+      - --
+      - sh
+      - /app/start-service.sh
+    depends_on:
+      account-service:
+        condition: service_healthy
+      ledger-service:
+        condition: service_healthy
+      web:
+        condition: service_healthy
+      support-web:
+        condition: service_healthy
+      # Not needed by the services, but e2e checks them too, and this way "run tests" starts all of the stack.
+      grafana:
+        condition: service_healthy
+      kafka-ui:
+        condition: service_healthy
+    environment:
+      <<: [*trust-local-ca, *openbao]
+      BAO_ROLE: e2e
+      BAO_CLIENT_CERT: /certs/client.crt
+      BAO_CLIENT_KEY: /certs/client.key
+      OPENBAO_URL: https://openbao:8200
+      KEYCLOAK_URL: https://keycloak:8443
+      ACCOUNT_SERVICE_URL: https://account-service:8443
+      ACCOUNT_SERVICE_PUBLIC_URL: https://localhost:8081
+      LEDGER_SERVICE_URL: https://ledger-service:8443
+      LEDGER_SERVICE_PUBLIC_URL: https://localhost:8082
+      KEYCLOAK_ISSUER: https://localhost:8443/realms/nordicbank
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      KAFKA_CA_FILE: /certs/ca.crt
+      KAFKA_CERT_FILE: /certs/client.pem
+      REDIS_ADDRESS: redis:6379
+      REDIS_CA_FILE: /certs/ca.crt
+      POSTGRES_ADDRESS: postgres:5432
+      # Through the web container, the way the browser goes.
+      PORTAL_URL: https://web:8443
+      PORTAL_BACKEND_URL: https://customer-portal:8443
+      PORTAL_PUBLIC_URL: https://localhost:3000
+      SUPPORT_URL: https://support-web:8443
+      SUPPORT_PUBLIC_URL: https://localhost:3003
+      JAEGER_URL: https://jaeger:16686
+      JAEGER_OTLP_URL: https://jaeger:4318
+      PROMETHEUS_URL: https://prometheus:9090
+      GRAFANA_URL: https://grafana:3000
+      MAILPIT_URL: https://mailpit:8025
+      # Serves the fintech client's public key to Keycloak on https://e2e:8443.
+      TLS_KEYSTORE: /certs/server.p12
+      TLS_STORE_PASSWORD_FILE: /certs/store-password
+    volumes:
+      - certs-e2e:/certs:ro
+      - bao-tools:/opt/bao:ro
+
+  # The portal in a real browser (Chromium, desktop and phone size), after e2e. Without running e2e first:
+  #   docker compose run --rm --build --no-deps playwright
+  playwright:
+    profiles: [test]
+    build:
+      context: ./frontend/tests
+    image: nordicbank/playwright:local
+    entrypoint:
+      - sh
+      - /opt/bao/with-secrets.sh
+      - KARI_PASSWORD=test-users#kari
+      - OLA_PASSWORD=test-users#ola
+      - BANKID_TEST_PASSWORD=test-users#bankid
+      - --
+      - sh
+      - /tests/start.sh
+    depends_on:
+      web:
+        condition: service_healthy
+      # One at a time, so they don't slow each other down.
+      e2e:
+        condition: service_completed_successfully
+    init: true
+    shm_size: 1gb
+    environment:
+      <<: *openbao
+      BAO_ROLE: playwright
+      BAO_CLIENT_CERT: /certs/client.crt
+      BAO_CLIENT_KEY: /certs/client.key
+    volumes:
+      - certs-playwright:/certs:ro
+      - bao-tools:/opt/bao:ro
+
+  # ./gradlew build: unit tests, Testcontainers tests, detekt and ktlint, after Playwright. On its own:
+  #   docker compose run --rm --no-deps gradle
+  # The Docker socket is for Testcontainers, which starts its own Postgres, Kafka and Redis for the tests.
+  gradle:
+    profiles: [test]
+    image: &jdk eclipse-temurin:21-jdk-noble@sha256:a6f73619f3c753f282c0c407c5b9b97ca0885745153883fe9aa3aa1c0ee5b22b
+    entrypoint: ["bash", "/gradle-check.sh"]
+    depends_on:
+      playwright:
+        condition: service_completed_successfully
+    environment:
+      TESTCONTAINERS_HOST_OVERRIDE: host.docker.internal
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    volumes:
+      - ./backend:/src:ro
+      - ./backend/tools/gradle-check.sh:/gradle-check.sh:ro
+      - gradle-cache:/root/.gradle
+      - /var/run/docker.sock:/var/run/docker.sock
+
+  # Only gets to run when all the tests before it passed.
+  tests:
+    profiles: [test]
+    image: *jdk
+    entrypoint: ["echo", "e2e, Playwright and the Gradle build all passed"]
+    depends_on:
+      gradle:
+        condition: service_completed_successfully
+
+  # Lists the ledger's dead letter topic and sends single events back:
+  #   docker compose run --rm dlt-replay list
+  #   docker compose run --rm dlt-replay replay 2:4
+  dlt-replay:
+    profiles: [tools]
+    build:
+      context: ./backend
+      args:
+        MODULE: tools/dlt-replay
+    image: nordicbank/dlt-replay:local
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      KAFKA_CA_FILE: /certs/ca.crt
+      KAFKA_CERT_FILE: /certs/client.pem
+    volumes:
+      - certs-dlt-replay:/certs:ro
+
+volumes:
+  postgres-data:
+  kafka-data:
+  certs-keycloak:
+  certs-kafka:
+  certs-redis:
+  certs-postgres:
+  certs-account-service:
+  certs-ledger-service:
+  certs-customer-portal:
+  certs-dlt-replay:
+  certs-e2e:
+  certs-playwright:
+  certs-kafka-ui:
+  certs-jaeger:
+  certs-prometheus:
+  certs-grafana:
+  certs-mailpit:
+  certs-openbao:
+  certs-openbao-init:
+  certs-web:
+  certs-support-portal:
+  certs-support-web:
+  openbao-data:
+  openbao-unseal:
+  bao-tools:
+  gradle-cache:
+  prometheus-data:

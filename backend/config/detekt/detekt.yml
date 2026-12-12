@@ -1,0 +1,4 @@
+# Builds on detekt's default rule set; only deviations are listed here.
+complexity:
+  LongMethod:
+    allowedLines: 80

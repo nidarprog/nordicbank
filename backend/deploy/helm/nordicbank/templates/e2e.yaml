@@ -1,0 +1,136 @@
+{{- /*
+The end-to-end checks as a Job against the stack in the cluster, with the same names as in compose. Not part of
+the stack: the deploy step renders it on its own with e2e.enabled=true. Keycloak fetches the fintech client's
+key from it on https://e2e:8443.
+*/ -}}
+{{- if .Values.e2e.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: e2e
+  labels:
+    {{- include "nb.labels" "e2e" | nindent 4 }}
+spec:
+  selector:
+    {{- include "nb.selector" "e2e" | nindent 4 }}
+  ports:
+    - name: https
+      port: 8443
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: e2e
+  labels:
+    {{- include "nb.labels" "e2e" | nindent 4 }}
+spec:
+  backoffLimit: 0
+  template:
+    metadata:
+      labels:
+        {{- include "nb.labels" "e2e" | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      restartPolicy: Never
+      securityContext:
+        # The image runs as app, 999. Kubernetes can only check a number is not root.
+        runAsUser: 999
+        runAsGroup: 999
+        runAsNonRoot: true
+        fsGroup: 2000
+      initContainers:
+        {{- include "nb.baoToolsInit" . | nindent 8 }}
+      containers:
+        - name: e2e
+          image: {{ include "nb.image" (dict "root" . "name" "e2e") }}
+          command:
+            - sh
+            - /opt/bao/with-secrets.sh
+            - KARI_PASSWORD=test-users#kari
+            - OLA_PASSWORD=test-users#ola
+            - DRIFT_ADMIN_PASSWORD=test-users#drift-admin
+            - STOTTE_PASSWORD=test-users#stotte
+            - TILSYN_PASSWORD=test-users#tilsyn
+            - STOTTE_OTP=test-users#stotte-otp
+            - TILSYN_OTP=test-users#tilsyn-otp
+            - BANKID_TEST_PASSWORD=test-users#bankid
+            - GRAFANA_ADMIN_PASSWORD=grafana/admin#password
+            - --
+            - sh
+            - /app/start-service.sh
+          securityContext:
+            allowPrivilegeEscalation: false
+          env:
+            {{- include "nb.openbaoEnv" . | nindent 12 }}
+            - name: JAVA_TOOL_OPTIONS
+              value: -Djavax.net.ssl.trustStore=/certs/truststore.p12
+            - name: BAO_ROLE
+              value: e2e
+            - name: BAO_CLIENT_CERT
+              value: /certs/client.crt
+            - name: BAO_CLIENT_KEY
+              value: /certs/client.key
+            - name: OPENBAO_URL
+              value: https://openbao:8200
+            - name: KEYCLOAK_URL
+              value: https://keycloak:8443
+            - name: ACCOUNT_SERVICE_URL
+              value: https://account-service:8443
+            - name: ACCOUNT_SERVICE_PUBLIC_URL
+              value: {{ .Values.public.accountService }}
+            - name: LEDGER_SERVICE_URL
+              value: https://ledger-service:8443
+            - name: LEDGER_SERVICE_PUBLIC_URL
+              value: {{ .Values.public.ledgerService }}
+            - name: KEYCLOAK_ISSUER
+              value: {{ .Values.public.keycloak }}/realms/nordicbank
+            - name: KAFKA_BOOTSTRAP_SERVERS
+              value: kafka:9092
+            - name: KAFKA_CA_FILE
+              value: /certs/ca.crt
+            - name: KAFKA_CERT_FILE
+              value: /certs/client.pem
+            - name: REDIS_ADDRESS
+              value: redis:6379
+            - name: REDIS_CA_FILE
+              value: /certs/ca.crt
+            - name: POSTGRES_ADDRESS
+              value: postgres:5432
+            # Through the web container, the way the browser goes.
+            - name: PORTAL_URL
+              value: https://web:8443
+            - name: PORTAL_BACKEND_URL
+              value: https://customer-portal:8443
+            - name: PORTAL_PUBLIC_URL
+              value: {{ .Values.public.portal }}
+            - name: SUPPORT_URL
+              value: https://support-web:8443
+            - name: SUPPORT_PUBLIC_URL
+              value: {{ .Values.public.support }}
+            - name: JAEGER_URL
+              value: https://jaeger:16686
+            - name: JAEGER_OTLP_URL
+              value: https://jaeger:4318
+            - name: PROMETHEUS_URL
+              value: https://prometheus:9090
+            - name: GRAFANA_URL
+              value: https://grafana:3000
+            - name: MAILPIT_URL
+              value: https://mailpit:8025
+            - name: TLS_KEYSTORE
+              value: /certs/server.p12
+            - name: TLS_STORE_PASSWORD_FILE
+              value: /certs/store-password
+            - name: STEP_UP_MAX_AGE_SECONDS
+              value: {{ .Values.stepUp.maxAgeSeconds | quote }}
+          ports:
+            - containerPort: 8443
+          resources:
+            {{- toYaml .Values.resources.java | nindent 12 }}
+          volumeMounts:
+            {{- include "nb.certsMount" . | nindent 12 }}
+            {{- include "nb.baoToolsMount" . | nindent 12 }}
+      volumes:
+        {{- include "nb.certsVolume" "e2e" | nindent 8 }}
+        {{- include "nb.baoToolsVolumes" . | nindent 8 }}
+{{- end }}

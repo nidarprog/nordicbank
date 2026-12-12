@@ -1,0 +1,10 @@
+# test: the build that passed dev, run the way prod runs it, with more than one copy where that works.
+# Its Services stay inside the cluster; reach it with kubectl port-forward.
+exposeOnHost: false
+demoData: true
+
+replicas:
+  accountService: 2
+  ledgerService: 1
+  customerPortal: 1
+  web: 2

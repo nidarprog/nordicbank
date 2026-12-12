@@ -1,0 +1,6 @@
+apiVersion: v2
+name: nordicbank
+description: The whole NordicBank stack, the same as compose.yaml runs, on Kubernetes.
+type: application
+# The deploy step sets the version when it packages the chart, and only bumps it when something in it changed.
+version: 0.1.0

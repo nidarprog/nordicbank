@@ -1,0 +1,55 @@
+# Jaeger keeps the services' traces in memory, so they are gone after a restart.
+# OTLP only takes TLS with a client certificate from the local CA, the same as Kafka and Redis. The UI and
+# its API are HTTPS without a client certificate, so a browser can open them.
+service:
+  extensions: [jaeger_storage, jaeger_query, healthcheckv2]
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [jaeger_storage_exporter]
+  telemetry:
+    resource:
+      service.name: jaeger
+    logs:
+      level: info
+
+extensions:
+  jaeger_query:
+    storage:
+      traces: memory
+    http:
+      endpoint: 0.0.0.0:16686
+      tls:
+        cert_file: /certs/jaeger.crt
+        key_file: /certs/jaeger.key
+    grpc:
+      endpoint: localhost:16685
+
+  jaeger_storage:
+    backends:
+      memory:
+        memory:
+          max_traces: 20000
+
+  healthcheckv2:
+    use_v2: true
+    http:
+      endpoint: localhost:13133
+
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+        tls:
+          cert_file: /certs/jaeger.crt
+          key_file: /certs/jaeger.key
+          client_ca_file: /certs/ca.crt
+
+processors:
+  batch:
+
+exporters:
+  jaeger_storage_exporter:
+    trace_storage: memory

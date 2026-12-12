@@ -1,0 +1,51 @@
+{{- range .Values.environments }}
+{{- if .enabled }}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: nordicbank-{{ .name }}
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+    # Kargo's stage of the same name may change the chart version and image digests.
+    kargo.akuity.io/authorized-stage: nordicbank:{{ .name }}
+  # Taking an environment out of the list removes its stack too.
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: nordicbank-{{ .name }}
+  source:
+    repoURL: {{ $.Values.chartRepo }}
+    chart: nordicbank
+    targetRevision: {{ required "initialChartVersion is set by the deploy step" $.Values.initialChartVersion | quote }}
+    helm:
+      valueFiles:
+        - values.{{ .name }}.yaml
+      valuesObject:
+        registry: {{ $.Values.registry }}
+        {{- if not $.Values.imagesFromChart }}
+        # Until Kargo sets a digest the latest tag is used.
+        images:
+          accountService: {tag: latest}
+          ledgerService: {tag: latest}
+          customerPortal: {tag: latest}
+          web: {tag: latest}
+          e2e: {tag: latest}
+        {{- end }}
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+    retry:
+      limit: 10
+      backoff:
+        duration: 10s
+        maxDuration: 3m
+{{- end }}
+{{- end }}

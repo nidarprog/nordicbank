@@ -1,0 +1,194 @@
+{{- /*
+OpenBao, and openbao-init next to it in the same pod. openbao-init sets OpenBao up and unseals it, and does it
+again whenever it finds it sealed, for example after OpenBao restarted on its own. The unseal key is on a
+volume only openbao-init mounts. "openbao" points at the pod itself in there, so setup.sh is the one from compose.
+The pod is ready when OpenBao is unsealed and set up.
+*/ -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: openbao
+  labels:
+    {{- include "nb.labels" "openbao" | nindent 4 }}
+  annotations:
+    {{- include "nb.wave" 0 | nindent 4 }}
+spec:
+  type: {{ include "nb.serviceType" . }}
+  # Postgres and Keycloak log in while openbao-init may still be marking the pod ready.
+  publishNotReadyAddresses: true
+  selector:
+    {{- include "nb.selector" "openbao" | nindent 4 }}
+  ports:
+    - name: https
+      port: {{ .Values.ports.openbao }}
+      targetPort: 8200
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: openbao
+  labels:
+    {{- include "nb.labels" "openbao" | nindent 4 }}
+  annotations:
+    {{- include "nb.wave" 0 | nindent 4 }}
+spec:
+  serviceName: openbao
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "nb.selector" "openbao" | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "nb.labels" "openbao" | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        fsGroup: 2000
+      hostAliases:
+        - ip: 127.0.0.1
+          hostnames: [openbao]
+      containers:
+        - name: openbao
+          image: {{ .Values.thirdParty.openbao }}
+          command: ["bao", "server", "-config=/etc/openbao/server.hcl"]
+          securityContext:
+            runAsUser: 100
+            allowPrivilegeEscalation: false
+          env:
+            - name: BAO_ADDR
+              value: https://localhost:8200
+            - name: BAO_CACERT
+              value: /certs/ca.crt
+          ports:
+            - containerPort: 8200
+          readinessProbe:
+            # 0 only when it is unsealed.
+            exec:
+              command: ["bao", "status"]
+            periodSeconds: 10
+            timeoutSeconds: 10
+            failureThreshold: 6
+          resources:
+            {{- toYaml .Values.resources.small | nindent 12 }}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/openbao
+              readOnly: true
+            - name: data
+              mountPath: /openbao/file
+            {{- include "nb.certsMount" . | nindent 12 }}
+        - name: init
+          image: {{ .Values.thirdParty.openbao }}
+          securityContext:
+            runAsUser: 0
+            allowPrivilegeEscalation: false
+          env:
+            {{- include "nb.openbaoEnv" . | nindent 12 }}
+          command:
+            - sh
+            - -c
+            - |
+              until sh /scripts/setup.sh setup; do sleep 5; done
+              touch /tmp/set-up
+              while true; do
+                  sleep 10
+                  if bao status -format=json 2>/dev/null | grep -q '"sealed": true'; then
+                      sh /scripts/setup.sh setup || true
+                  fi
+              done
+          readinessProbe:
+            exec:
+              command: ["test", "-f", "/tmp/set-up"]
+            periodSeconds: 10
+            timeoutSeconds: 10
+            failureThreshold: 6
+          resources:
+            {{- toYaml .Values.resources.small | nindent 12 }}
+          volumeMounts:
+            - name: openbao-scripts
+              mountPath: /scripts
+              readOnly: true
+            # setup.sh reads the policies from /policies.
+            - name: policies
+              mountPath: /policies
+              readOnly: true
+            - name: unseal
+              mountPath: /unseal
+            - name: init-certs
+              mountPath: /certs
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: openbao-config
+        - name: openbao-scripts
+          configMap:
+            name: openbao-scripts
+        - name: policies
+          configMap:
+            name: openbao-policies
+        {{- include "nb.certsVolume" "openbao" | nindent 8 }}
+        - name: init-certs
+          secret:
+            secretName: certs-openbao-init
+            defaultMode: 0440
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: {{ .Values.storage.openbao }}
+    - metadata:
+        name: unseal
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: 16Mi
+---
+# Once Postgres is up, OpenBao takes over its own database user and makes the services' users from then on.
+# Runs on every sync, like the openbao-database container on every compose start.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: openbao-database
+  annotations:
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    {{- include "nb.wave" 2 | nindent 4 }}
+spec:
+  backoffLimit: 10
+  template:
+    metadata:
+      labels:
+        {{- include "nb.labels" "openbao-database" | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      restartPolicy: OnFailure
+      securityContext:
+        fsGroup: 2000
+      containers:
+        - name: database
+          image: {{ .Values.thirdParty.openbao }}
+          command: ["sh", "/scripts/setup.sh", "database"]
+          securityContext:
+            runAsUser: 0
+            allowPrivilegeEscalation: false
+          volumeMounts:
+            - name: openbao-scripts
+              mountPath: /scripts
+              readOnly: true
+            - name: certs
+              mountPath: /certs
+              readOnly: true
+      volumes:
+        - name: openbao-scripts
+          configMap:
+            name: openbao-scripts
+        - name: certs
+          secret:
+            secretName: certs-openbao-init
+            defaultMode: 0440

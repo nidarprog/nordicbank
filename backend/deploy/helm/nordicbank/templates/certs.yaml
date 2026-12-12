@@ -1,0 +1,152 @@
+{{- /*
+certs-init: the local CA and every certificate, made once by backend/infra/certs/make-certs.sh like in compose.
+Each component's files become a Secret certs-<name>, and only that component mounts it. A PreSync hook, so the
+Secrets are there before anything that mounts them. When certs-done is there already it makes nothing.
+*/ -}}
+{{- define "nb.certsHook" -}}
+argocd.argoproj.io/hook: PreSync
+argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+helm.sh/hook: pre-install,pre-upgrade
+helm.sh/hook-delete-policy: before-hook-creation
+{{- end -}}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: certs-init
+  annotations:
+    {{- include "nb.certsHook" . | nindent 4 }}
+    argocd.argoproj.io/sync-wave: "-1"
+    helm.sh/hook-weight: "-1"
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: certs-init
+  annotations:
+    {{- include "nb.certsHook" . | nindent 4 }}
+    argocd.argoproj.io/sync-wave: "-1"
+    helm.sh/hook-weight: "-1"
+rules:
+  - apiGroups: [""]
+    resources: [secrets, configmaps]
+    verbs: [get, create, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: certs-init
+  annotations:
+    {{- include "nb.certsHook" . | nindent 4 }}
+    argocd.argoproj.io/sync-wave: "-1"
+    helm.sh/hook-weight: "-1"
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: certs-init
+subjects:
+  - kind: ServiceAccount
+    name: certs-init
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: certs-script
+  annotations:
+    {{- include "nb.certsHook" . | nindent 4 }}
+    argocd.argoproj.io/sync-wave: "-1"
+    helm.sh/hook-weight: "-1"
+data:
+  {{- (.Files.Glob "files/infra/certs/make-certs.sh").AsConfig | nindent 2 }}
+  # Turns /out/<name>/ into one Secret per name, with certs-done last, as a manifest for kubectl to apply.
+  manifest.sh: |
+    set -eu
+    if [ -f /done/made ]; then
+        echo "certificates already made"
+        printf 'apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: certs-checked\ndata:\n  at: "%s"\n' "$(date -u +%FT%TZ)" \
+            > /manifests/certs.yaml
+        exit 0
+    fi
+    sh /scripts/make-certs.sh
+    {
+        for dir in /out/*; do
+            echo "---"
+            echo "apiVersion: v1"
+            echo "kind: Secret"
+            echo "metadata:"
+            echo "  name: certs-$(basename "$dir")"
+            echo "  labels:"
+            echo "    app.kubernetes.io/part-of: nordicbank"
+            echo "data:"
+            for file in "$dir"/*; do
+                echo "  $(basename "$file"): $(base64 -w0 < "$file")"
+            done
+        done
+        echo "---"
+        echo "apiVersion: v1"
+        echo "kind: Secret"
+        echo "metadata:"
+        echo "  name: certs-done"
+        echo "data:"
+        echo "  made: $(date -u +%FT%TZ | base64 -w0)"
+    } > /manifests/certs.yaml
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: certs-init
+  annotations:
+    {{- include "nb.certsHook" . | nindent 4 }}
+spec:
+  backoffLimit: 3
+  template:
+    metadata:
+      labels:
+        {{- include "nb.labels" "certs-init" | nindent 8 }}
+    spec:
+      serviceAccountName: certs-init
+      restartPolicy: Never
+      initContainers:
+        # The Kafka image has openssl and keytool, the same image certs-init uses in compose.
+        - name: make
+          image: {{ .Values.thirdParty.kafka }}
+          securityContext:
+            runAsUser: 0
+          command: ["sh", "/scripts/manifest.sh"]
+          volumeMounts:
+            - name: scripts
+              mountPath: /scripts
+              readOnly: true
+            - name: out
+              mountPath: /out
+            - name: manifests
+              mountPath: /manifests
+            - name: done
+              mountPath: /done
+              readOnly: true
+      containers:
+        - name: apply
+          image: {{ .Values.thirdParty.kubectl }}
+          args: ["apply", "--server-side", "--field-manager=certs-init", "-f", "/manifests/certs.yaml"]
+          securityContext:
+            runAsUser: 65532
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+          volumeMounts:
+            - name: manifests
+              mountPath: /manifests
+              readOnly: true
+      volumes:
+        - name: scripts
+          configMap:
+            name: certs-script
+        - name: out
+          emptyDir:
+            medium: Memory
+        - name: manifests
+          emptyDir:
+            medium: Memory
+        - name: done
+          secret:
+            secretName: certs-done
+            optional: true

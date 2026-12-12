@@ -1,0 +1,126 @@
+# Our own images. The deploy step pushes them to the local registry, and Kargo sets the digest of the build it
+# promotes. Without a digest the tag is used. registry goes in front of each repository when it is set.
+registry: ""
+images:
+  accountService:
+    repository: nordicbank/account-service
+    tag: local
+    digest: ""
+  ledgerService:
+    repository: nordicbank/ledger-service
+    tag: local
+    digest: ""
+  customerPortal:
+    repository: nordicbank/customer-portal
+    tag: local
+    digest: ""
+  web:
+    repository: nordicbank/web
+    tag: local
+    digest: ""
+  supportWeb:
+    repository: nordicbank/support-web
+    tag: local
+    digest: ""
+  e2e:
+    repository: nordicbank/e2e
+    tag: local
+    digest: ""
+
+# The same images and digests as compose.yaml.
+thirdParty:
+  postgres: postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+  kafka: apache/kafka:4.3.2@sha256:852a0d49fc4e656b022e7f23785411802c9a088c78a7c5e39f33969de9c227a7
+  openbao: openbao/openbao:2.7.3@sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9
+  redis: redis:8.12.0@sha256:56a1737794e36c3ebe8a4544a8ab421af3ab1a6488fb2238aec228c404933fed
+  kafkaUi: kafbat/kafka-ui:v1.5.1@sha256:c0585fdfed6a9b8adedc3b0965113d4a84f292d61e58a2c7dcc603394defb7d1
+  jaeger: jaegertracing/jaeger:2.23.0@sha256:3823829974ccfc2485d2e48b165579091f32295022ae80ca49704e2f4834116e
+  prometheus: prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06
+  grafana: grafana/grafana:13.2.7@sha256:9fd7619deb8923fc422f2183c3f82fc8dc2f668fd2b54b087336f597cfd92b0d
+  mailpit: axllent/mailpit:v1.34.1@sha256:1c0beb8db617aa61841cfcbb166529a6c246f606059038e3b0bf08d609fbfb3d
+  keycloak: quay.io/keycloak/keycloak:26.8.2@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3
+  kubectl: registry.k8s.io/kubectl:v1.37.4@sha256:ffa73f706fa1bd37dee6b5300670334b0275a8754ac263f7623b1ff51e219c21
+
+# account-service and web can run as more than one copy: one account-service at a time sends the outbox, so
+# events reach Kafka in order, and the page is static. The ledger and the portal make their client keys at startup and keep them in memory. Keycloak
+# only knows the key of one copy, and a token the portal keeps in Redis is bound to that copy's DPoP key, so
+# they stay at one until the keys live in OpenBao.
+replicas:
+  accountService: 2
+  ledgerService: 1
+  customerPortal: 1
+  web: 2
+  # The support app's backend is the portal's image with PORTAL_STAFF=true, so the same holds for it.
+  supportPortal: 1
+  supportWeb: 1
+
+# The addresses the browser and the host use. Tokens carry the Keycloak one as issuer.
+public:
+  keycloak: https://localhost:8443
+  portal: https://localhost:3000
+  support: https://localhost:3003
+  accountService: https://localhost:8081
+  ledgerService: https://localhost:8082
+  grafana: https://localhost:3001
+
+# Put the ports below on the host. Only one environment on the node can have them.
+exposeOnHost: true
+
+# The host ports, through k3s's own load balancer. The same as compose.yaml.
+ports:
+  web: 3000
+  grafana: 3001
+  supportWeb: 3003
+  keycloak: 8443
+  accountService: 8081
+  ledgerService: 8082
+  openbao: 8200
+  mailpit: 8025
+  kafkaUi: 8090
+  jaeger: 16686
+  postgres: 5432
+  redis: 6379
+  kafka: 29092
+
+# kari and ola's accounts and some history, so there is something to log in to.
+demoData: true
+
+stepUp:
+  thresholdMinor: "1000000"
+  maxAgeSeconds: "300"
+reconciliationIntervalSeconds: "30"
+
+bankid:
+  issuer: https://localhost:8443/realms/bankid-sim
+  authorizationUrl: https://localhost:8443/realms/bankid-sim/protocol/openid-connect/auth
+  tokenUrl: https://keycloak:8443/realms/bankid-sim/protocol/openid-connect/token
+  jwksUrl: https://keycloak:8443/realms/bankid-sim/protocol/openid-connect/certs
+  clientId: nordicbank
+  scope: openid
+
+storage:
+  postgres: 2Gi
+  kafka: 2Gi
+  openbao: 1Gi
+  prometheus: 1Gi
+
+resources:
+  java:
+    requests: {cpu: 100m, memory: 384Mi}
+    limits: {memory: 1Gi}
+  keycloak:
+    requests: {cpu: 200m, memory: 768Mi}
+    limits: {memory: 1536Mi}
+  kafka:
+    requests: {cpu: 100m, memory: 512Mi}
+    limits: {memory: 1Gi}
+  small:
+    requests: {cpu: 20m, memory: 64Mi}
+    limits: {memory: 512Mi}
+
+# These are the defaults. values.dev.yaml, values.test.yaml and values.prod.yaml change what differs per
+# environment, and the app-of-apps chart (backend/deploy/helm/environments) picks the file for each.
+
+# The end-to-end checks as a Job. Off in the stack itself; the deploy step renders it on its own to run them.
+e2e:
+  enabled: false

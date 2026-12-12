@@ -1,0 +1,6 @@
+# The local registry from compose.k8s.yaml, over plain HTTP. Only k3s and the deploy step reach it, on the
+# compose network; the host pushes to it on 127.0.0.1:5001.
+mirrors:
+  "172.31.250.10:5000":
+    endpoint:
+      - "http://172.31.250.10:5000"

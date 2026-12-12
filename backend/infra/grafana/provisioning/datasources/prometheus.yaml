@@ -1,0 +1,20 @@
+# Grafana reads Prometheus with its own client certificate. The files are read when Grafana starts.
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    uid: prometheus
+    type: prometheus
+    access: proxy
+    url: https://prometheus:9090
+    isDefault: true
+    editable: false
+    jsonData:
+      tlsAuth: true
+      tlsAuthWithCACert: true
+      serverName: prometheus
+      timeInterval: 15s
+    secureJsonData:
+      tlsCACert: $__file{/certs/ca.crt}
+      tlsClientCert: $__file{/certs/client.crt}
+      tlsClientKey: $__file{/certs/client.key}

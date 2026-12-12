@@ -1,0 +1,6 @@
+apiVersion: v2
+name: nordicbank-environments
+description: App of apps. One Argo CD Application per environment, and the Kargo pipeline that promotes builds through them.
+type: application
+# The deploy step sets the version when it packages the chart, and only bumps it when something in it changed.
+version: 0.1.0

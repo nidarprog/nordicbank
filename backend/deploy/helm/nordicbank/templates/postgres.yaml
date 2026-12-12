@@ -1,0 +1,120 @@
+{{- /* Postgres, TLS only from outside its own container; see backend/infra/postgres/pg_hba.conf. */ -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  labels:
+    {{- include "nb.labels" "postgres" | nindent 4 }}
+  annotations:
+    {{- include "nb.wave" 1 | nindent 4 }}
+spec:
+  type: {{ include "nb.serviceType" . }}
+  selector:
+    {{- include "nb.selector" "postgres" | nindent 4 }}
+  ports:
+    - name: postgres
+      port: {{ .Values.ports.postgres }}
+      targetPort: 5432
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+  labels:
+    {{- include "nb.labels" "postgres" | nindent 4 }}
+  annotations:
+    {{- include "nb.wave" 1 | nindent 4 }}
+spec:
+  serviceName: postgres
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "nb.selector" "postgres" | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "nb.labels" "postgres" | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      # 999 is postgres. The server reads its key as 999 after the entrypoint has dropped root, and the key
+      # belongs to root and this group.
+      securityContext:
+        fsGroup: 999
+      initContainers:
+        {{- include "nb.baoToolsInit" . | nindent 8 }}
+      containers:
+        - name: postgres
+          image: {{ .Values.thirdParty.postgres }}
+          # Runs as root until the image's entrypoint hands over to 999, so it can read its key to log in to
+          # OpenBao. OpenBao's own password is only there until OpenBao has changed it.
+          command:
+            - sh
+            - /opt/bao/with-secrets.sh
+            - POSTGRES_PASSWORD=postgres#superuser
+            - KEYCLOAK_DB_PASSWORD=keycloak/db#password
+            - ?OPENBAO_DB_PASSWORD=openbao/bootstrap#password
+            - --
+            - docker-entrypoint.sh
+          args:
+            - postgres
+            - -c
+            - ssl=on
+            - -c
+            - ssl_cert_file=/certs/postgres.crt
+            - -c
+            - ssl_key_file=/certs/postgres.key
+            - -c
+            - hba_file=/etc/postgresql/pg_hba.conf
+          env:
+            {{- include "nb.openbaoEnv" . | nindent 12 }}
+            - name: BAO_ROLE
+              value: postgres
+            - name: BAO_CLIENT_CERT
+              value: /certs/postgres.crt
+            - name: BAO_CLIENT_KEY
+              value: /certs/postgres.key
+            - name: POSTGRES_USER
+              value: nordicbank
+            - name: POSTGRES_DB
+              value: nordicbank
+          ports:
+            - containerPort: 5432
+          readinessProbe:
+            # Over TCP, so it isn't ready while the init scripts run on a server that only listens on the socket.
+            exec:
+              command: ["pg_isready", "-h", "127.0.0.1", "-U", "nordicbank", "-d", "nordicbank"]
+            periodSeconds: 10
+            timeoutSeconds: 10
+            failureThreshold: 6
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 1Gi}
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql
+            - name: init
+              mountPath: /docker-entrypoint-initdb.d
+              readOnly: true
+            - name: hba
+              mountPath: /etc/postgresql
+              readOnly: true
+            {{- include "nb.certsMount" . | nindent 12 }}
+            {{- include "nb.baoToolsMount" . | nindent 12 }}
+      volumes:
+        - name: init
+          configMap:
+            name: postgres-init
+            defaultMode: 0555
+        - name: hba
+          configMap:
+            name: postgres-hba
+        {{- include "nb.certsVolume" "postgres" | nindent 8 }}
+        {{- include "nb.baoToolsVolumes" . | nindent 8 }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: {{ .Values.storage.postgres }}

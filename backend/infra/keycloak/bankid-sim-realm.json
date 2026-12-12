@@ -1,0 +1,102 @@
+{
+  "realm": "bankid-sim",
+  "displayName": "BankID (simulator)",
+  "enabled": true,
+  "sslRequired": "external",
+  "registrationAllowed": false,
+  "loginWithEmailAllowed": false,
+  "resetPasswordAllowed": false,
+  "bruteForceProtected": true,
+  "failureFactor": 5,
+  "accessTokenLifespan": 60,
+  "ssoSessionIdleTimeout": 300,
+  "passwordPolicy": "length(12)",
+  "clients": [
+    {
+      "clientId": "nordicbank",
+      "name": "NordicBank",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${BANKID_CLIENT_SECRET}",
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "consentRequired": false,
+      "fullScopeAllowed": false,
+      "redirectUris": [
+        "https://localhost:8443/realms/nordicbank/broker/bankid/endpoint"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      },
+      "protocolMappers": [
+        {
+          "name": "nnin",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-property-mapper",
+          "config": {
+            "user.attribute": "username",
+            "claim.name": "nnin",
+            "jsonType.label": "String",
+            "id.token.claim": "true",
+            "access.token.claim": "false",
+            "userinfo.token.claim": "true"
+          }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "id": "7a3e5c10-2b4f-4d8e-9a61-0c5f8e2d1b01",
+      "username": "14838540296",
+      "email": "kari@bankid-sim.test",
+      "emailVerified": true,
+      "firstName": "Kari",
+      "lastName": "Nordmann",
+      "enabled": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${BANKID_TEST_PASSWORD}",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "id": "7a3e5c10-2b4f-4d8e-9a61-0c5f8e2d1b02",
+      "username": "21897951344",
+      "email": "ola@bankid-sim.test",
+      "emailVerified": true,
+      "firstName": "Ola",
+      "lastName": "Nordmann",
+      "enabled": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${BANKID_TEST_PASSWORD}",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "id": "7a3e5c10-2b4f-4d8e-9a61-0c5f8e2d1b03",
+      "username": "02869262571",
+      "email": "per@bankid-sim.test",
+      "emailVerified": true,
+      "firstName": "Per",
+      "lastName": "Utenkonto",
+      "enabled": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${BANKID_TEST_PASSWORD}",
+          "temporary": false
+        }
+      ]
+    }
+  ]
+}

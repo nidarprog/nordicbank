@@ -1,0 +1,13 @@
+# Prometheus scrapes nothing. The services push their metrics to it over OTLP, through the OpenTelemetry agent,
+# and Grafana reads them. Both need a client certificate, see web.yml.
+global:
+  evaluation_interval: 30s
+
+storage:
+  tsdb:
+    # OTLP pushes can arrive a little out of order, from several exporters.
+    out_of_order_time_window: 30m
+
+otlp:
+  # service.name becomes the job label. Keep the instance too, to tell two copies of a service apart.
+  keep_identifying_resource_attributes: true

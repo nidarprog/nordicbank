@@ -1,0 +1,74 @@
+{{- /* Redis, TLS only. Every service logs in with its client certificate; see backend/infra/redis/start.sh. */ -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis
+  labels:
+    {{- include "nb.labels" "redis" | nindent 4 }}
+  annotations:
+    {{- include "nb.wave" 1 | nindent 4 }}
+spec:
+  type: {{ include "nb.serviceType" . }}
+  selector:
+    {{- include "nb.selector" "redis" | nindent 4 }}
+  ports:
+    - name: redis
+      port: {{ .Values.ports.redis }}
+      targetPort: 6379
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redis
+  labels:
+    {{- include "nb.labels" "redis" | nindent 4 }}
+  annotations:
+    {{- include "nb.wave" 1 | nindent 4 }}
+spec:
+  progressDeadlineSeconds: 1800
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "nb.selector" "redis" | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "nb.labels" "redis" | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 2000
+      containers:
+        - name: redis
+          image: {{ .Values.thirdParty.redis }}
+          command: ["sh", "/scripts/start.sh"]
+          securityContext:
+            allowPrivilegeEscalation: false
+          ports:
+            - containerPort: 6379
+          readinessProbe:
+            # Redis's own certificate has no Redis user, so NOAUTH is the answer when Redis is up.
+            exec:
+              command:
+                - sh
+                - -c
+                - >-
+                  redis-cli --tls --cacert /certs/ca.crt --cert /certs/redis.crt --key /certs/redis.key -h localhost ping
+                  | grep -q NOAUTH
+            periodSeconds: 10
+            timeoutSeconds: 10
+            failureThreshold: 6
+          resources:
+            {{- toYaml .Values.resources.small | nindent 12 }}
+          volumeMounts:
+            - name: scripts
+              mountPath: /scripts
+              readOnly: true
+            {{- include "nb.certsMount" . | nindent 12 }}
+      volumes:
+        - name: scripts
+          configMap:
+            name: redis-start
+        {{- include "nb.certsVolume" "redis" | nindent 8 }}

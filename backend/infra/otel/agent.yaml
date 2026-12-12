@@ -1,0 +1,62 @@
+# What the OpenTelemetry agent in each service sends, and where. Traces go to Jaeger and metrics to Prometheus,
+# both over TLS with the service's own client certificate. OTEL_SERVICE_NAME comes from compose.
+#
+# Two kinds of traces are dropped before they are made, since they would bury the ones that matter: health
+# checks, which Docker makes every few seconds, and database calls that no request started.
+file_format: "1.2"
+
+resource:
+  attributes:
+    - name: service.name
+      value: ${OTEL_SERVICE_NAME}
+
+propagator:
+  composite:
+    - tracecontext:
+    - baggage:
+
+tracer_provider:
+  processors:
+    - batch:
+        exporter:
+          otlp_http:
+            endpoint: https://jaeger:4318/v1/traces
+            tls:
+              ca_file: /certs/ca.crt
+              key_file: /certs/client.key
+              cert_file: /certs/client.crt
+  sampler:
+    composite/development:
+      rule_based:
+        rules:
+          - span_kinds: [server]
+            attribute_patterns:
+              key: url.path
+              included: ["/health/*"]
+            sampler:
+              always_off:
+          # Database and Redis calls with no request around them, like the outbox asking Postgres for new rows
+          # twice a second.
+          - parent: [none]
+            span_kinds: [client]
+            attribute_patterns:
+              key: db.system
+              included: ["*"]
+            sampler:
+              always_off:
+          - sampler:
+              parent_threshold:
+                root:
+                  always_on:
+
+meter_provider:
+  readers:
+    - periodic:
+        interval: 15000
+        exporter:
+          otlp_http:
+            endpoint: https://prometheus:9090/api/v1/otlp/v1/metrics
+            tls:
+              ca_file: /certs/ca.crt
+              key_file: /certs/client.key
+              cert_file: /certs/client.crt

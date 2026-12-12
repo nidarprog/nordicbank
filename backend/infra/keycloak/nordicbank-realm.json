@@ -1,0 +1,897 @@
+{
+  "realm": "nordicbank",
+  "displayName": "NordicBank",
+  "enabled": true,
+  "sslRequired": "external",
+  "registrationAllowed": false,
+  "loginWithEmailAllowed": false,
+  "bruteForceProtected": true,
+  "failureFactor": 5,
+  "accessTokenLifespan": 300,
+  "ssoSessionIdleTimeout": 1800,
+  "passwordPolicy": "length(12) and notUsername",
+  "roles": {
+    "realm": [
+      {
+        "name": "customer",
+        "description": "Retail customer; may read own accounts"
+      },
+      {
+        "name": "fintech-partner",
+        "description": "Third-party provider; access is granted per customer consent"
+      },
+      {
+        "name": "reconciler",
+        "description": "Reads every account's balance, to check them against the ledger"
+      },
+      {
+        "name": "support",
+        "description": "Customer support; sees a customer's accounts only after the customer says yes, and only to read"
+      },
+      {
+        "name": "auditor",
+        "description": "Supervision; reads the whole audit log, but no balances or payments"
+      }
+    ],
+    "client": {
+      "fintech-simulator": [
+        {
+          "name": "fapi",
+          "description": "Clients with this role get the FAPI 2.0 DPoP profile"
+        }
+      ],
+      "grafana": [
+        {
+          "name": "viewer",
+          "description": "May look at the dashboards in Grafana"
+        },
+        {
+          "name": "admin",
+          "description": "May change dashboards and alerts in Grafana"
+        }
+      ]
+    }
+  },
+  "clientScopes": [
+    {
+      "name": "basic",
+      "description": "sub and auth_time",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "false",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "sub",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-sub-mapper",
+          "consentRequired": false,
+          "config": {
+            "access.token.claim": "true",
+            "introspection.token.claim": "true"
+          }
+        },
+        {
+          "name": "auth_time",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usersessionmodel-note-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.session.note": "AUTH_TIME",
+            "claim.name": "auth_time",
+            "jsonType.label": "long",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "name": "roles",
+      "description": "Realm roles in the access token",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "false",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "realm roles",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-realm-role-mapper",
+          "consentRequired": false,
+          "config": {
+            "claim.name": "realm_access.roles",
+            "jsonType.label": "String",
+            "multivalued": "true",
+            "access.token.claim": "true",
+            "introspection.token.claim": "true"
+          }
+        },
+        {
+          "name": "audience resolve",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-resolve-mapper",
+          "consentRequired": false,
+          "config": {
+            "access.token.claim": "true",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "name": "acr",
+      "description": "Authentication context class",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "false",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "acr loa level",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-acr-mapper",
+          "consentRequired": false,
+          "config": {
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "name": "web-origins",
+      "description": "Allowed web origins",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "false",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "allowed web origins",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-allowed-origins-mapper",
+          "consentRequired": false,
+          "config": {
+            "access.token.claim": "true",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "name": "account-service",
+      "description": "Puts account-service in the access token's audience",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "true",
+        "consent.screen.text": "See your accounts and payments"
+      },
+      "protocolMappers": [
+        {
+          "name": "audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.custom.audience": "account-service",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
+      "name": "ledger-service",
+      "description": "Puts ledger-service in the access token's audience",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "true",
+        "consent.screen.text": "See your balances in the ledger"
+      },
+      "protocolMappers": [
+        {
+          "name": "audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.custom.audience": "ledger-service",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
+      "name": "payments",
+      "description": "Lets a client make payments for the customer",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "true",
+        "consent.screen.text": "Make payments from your accounts"
+      }
+    },
+    {
+      "name": "consents",
+      "description": "Lets the customer portal show and withdraw the customer's consents through Keycloak's account API",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.client.audience": "account",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        },
+        {
+          "name": "account roles",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-client-role-mapper",
+          "consentRequired": false,
+          "config": {
+            "usermodel.clientRoleMapping.clientId": "account",
+            "claim.name": "resource_access.${client_id}.roles",
+            "jsonType.label": "String",
+            "multivalued": "true",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "userinfo.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "name": "profile",
+      "description": "The customer's name in the ID token",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "full name",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-full-name-mapper",
+          "consentRequired": false,
+          "config": {
+            "id.token.claim": "true",
+            "access.token.claim": "false",
+            "userinfo.token.claim": "true",
+            "introspection.token.claim": "false"
+          }
+        }
+      ]
+    }
+  ],
+  "defaultDefaultClientScopes": [
+    "basic",
+    "roles",
+    "acr",
+    "web-origins"
+  ],
+  "defaultOptionalClientScopes": [],
+  "clients": [
+    {
+      "clientId": "customer-portal",
+      "name": "NordicBank customer portal",
+      "enabled": true,
+      "publicClient": false,
+      "clientAuthenticatorType": "client-jwt",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "implicitFlowEnabled": false,
+      "serviceAccountsEnabled": false,
+      "fullScopeAllowed": false,
+      "frontchannelLogout": false,
+      "redirectUris": [
+        "https://localhost:3000/callback"
+      ],
+      "webOrigins": [],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "require.pushed.authorization.requests": "true",
+        "dpop.bound.access.tokens": "true",
+        "token.endpoint.auth.signing.alg": "ES256",
+        "access.token.signed.response.alg": "ES256",
+        "id.token.signed.response.alg": "ES256",
+        "use.jwks.url": "true",
+        "jwks.url": "https://customer-portal:8443/.well-known/jwks.json"
+      },
+      "defaultClientScopes": [
+        "basic",
+        "roles",
+        "acr",
+        "profile"
+      ],
+      "optionalClientScopes": [
+        "payments",
+        "account-service",
+        "ledger-service",
+        "consents"
+      ]
+    },
+    {
+      "clientId": "support-portal",
+      "name": "NordicBank customer support",
+      "description": "The app customer support and supervision work in. Until it exists, e2e plays it, with its key at the same address as the fintech's.",
+      "enabled": true,
+      "publicClient": false,
+      "clientAuthenticatorType": "client-jwt",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "implicitFlowEnabled": false,
+      "serviceAccountsEnabled": false,
+      "fullScopeAllowed": false,
+      "frontchannelLogout": false,
+      "redirectUris": [
+        "https://localhost:3003/callback"
+      ],
+      "webOrigins": [],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "require.pushed.authorization.requests": "true",
+        "dpop.bound.access.tokens": "true",
+        "token.endpoint.auth.signing.alg": "ES256",
+        "access.token.signed.response.alg": "ES256",
+        "id.token.signed.response.alg": "ES256",
+        "use.jwks.url": "true",
+        "jwks.url": "https://support-portal:8443/.well-known/jwks.json",
+        "minimum.acr.value": "mfa",
+        "default.acr.values": "mfa",
+        "acr.loa.map": "{\"password\":1,\"mfa\":2}"
+      },
+      "protocolMappers": [
+        {
+          "name": "staff name",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-full-name-mapper",
+          "consentRequired": false,
+          "config": {
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true",
+            "introspection.token.claim": "false"
+          }
+        }
+      ],
+      "defaultClientScopes": [
+        "basic",
+        "roles",
+        "acr"
+      ],
+      "optionalClientScopes": [
+        "account-service"
+      ],
+      "authenticationFlowBindingOverrides": {
+        "browser": "9b4d2f60-3c1e-4a7b-8d52-6e0f1a9c4b10"
+      }
+    },
+    {
+      "clientId": "fintech-simulator",
+      "name": "Fintech simulator",
+      "enabled": true,
+      "publicClient": false,
+      "clientAuthenticatorType": "client-jwt",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "implicitFlowEnabled": false,
+      "serviceAccountsEnabled": false,
+      "consentRequired": true,
+      "fullScopeAllowed": false,
+      "redirectUris": [
+        "https://localhost:3002/callback"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "require.pushed.authorization.requests": "true",
+        "dpop.bound.access.tokens": "true",
+        "token.endpoint.auth.signing.alg": "ES256",
+        "access.token.signed.response.alg": "ES256",
+        "use.jwks.url": "true",
+        "jwks.url": "https://e2e:8443/.well-known/jwks.json"
+      },
+      "defaultClientScopes": [
+        "basic",
+        "roles",
+        "acr"
+      ],
+      "optionalClientScopes": [
+        "payments",
+        "account-service",
+        "ledger-service"
+      ]
+    },
+    {
+      "clientId": "ledger-service",
+      "name": "NordicBank ledger, reconciliation job",
+      "enabled": true,
+      "publicClient": false,
+      "clientAuthenticatorType": "client-jwt",
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "implicitFlowEnabled": false,
+      "serviceAccountsEnabled": true,
+      "fullScopeAllowed": false,
+      "attributes": {
+        "dpop.bound.access.tokens": "true",
+        "token.endpoint.auth.signing.alg": "ES256",
+        "access.token.signed.response.alg": "ES256",
+        "use.jwks.url": "true",
+        "jwks.url": "https://ledger-service:8443/.well-known/jwks.json"
+      },
+      "protocolMappers": [
+        {
+          "name": "audience-account-service",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "account-service",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ],
+      "defaultClientScopes": [
+        "basic",
+        "roles"
+      ],
+      "optionalClientScopes": []
+    },
+    {
+      "clientId": "grafana",
+      "name": "Grafana",
+      "description": "Operations dashboards. Only users with one of the client's roles get in.",
+      "enabled": true,
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${GRAFANA_OAUTH_CLIENT_SECRET}",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "implicitFlowEnabled": false,
+      "serviceAccountsEnabled": false,
+      "frontchannelLogout": false,
+      "fullScopeAllowed": false,
+      "redirectUris": [
+        "https://localhost:3001/login/generic_oauth"
+      ],
+      "webOrigins": [],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "https://localhost:3001/login"
+      },
+      "protocolMappers": [
+        {
+          "name": "grafana roles",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-client-role-mapper",
+          "config": {
+            "usermodel.clientRoleMapping.clientId": "grafana",
+            "claim.name": "roles",
+            "multivalued": "true",
+            "jsonType.label": "String",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true"
+          }
+        },
+        {
+          "name": "email",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "config": {
+            "user.attribute": "email",
+            "claim.name": "email",
+            "jsonType.label": "String",
+            "id.token.claim": "true",
+            "access.token.claim": "false",
+            "userinfo.token.claim": "true"
+          }
+        },
+        {
+          "name": "username",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "config": {
+            "user.attribute": "username",
+            "claim.name": "preferred_username",
+            "jsonType.label": "String",
+            "id.token.claim": "true",
+            "access.token.claim": "false",
+            "userinfo.token.claim": "true"
+          }
+        }
+      ],
+      "defaultClientScopes": [
+        "basic",
+        "profile"
+      ],
+      "optionalClientScopes": []
+    }
+  ],
+  "scopeMappings": [
+    {
+      "client": "customer-portal",
+      "roles": [
+        "customer"
+      ]
+    },
+    {
+      "client": "fintech-simulator",
+      "roles": [
+        "customer"
+      ]
+    },
+    {
+      "client": "support-portal",
+      "roles": [
+        "support",
+        "auditor"
+      ]
+    },
+    {
+      "client": "ledger-service",
+      "roles": [
+        "reconciler"
+      ]
+    }
+  ],
+  "clientScopeMappings": {
+    "account": [
+      {
+        "clientScope": "consents",
+        "roles": [
+          "manage-consent",
+          "view-applications"
+        ]
+      }
+    ]
+  },
+  "clientPolicies": {
+    "policies": [
+      {
+        "name": "fapi-2-dpop",
+        "description": "FAPI 2.0 security profile with DPoP for clients that have the fapi role",
+        "enabled": true,
+        "conditions": [
+          {
+            "condition": "client-roles",
+            "configuration": {
+              "roles": [
+                "fapi"
+              ]
+            }
+          }
+        ],
+        "profiles": [
+          "fapi-2-dpop-security-profile"
+        ]
+      }
+    ]
+  },
+  "identityProviders": [
+    {
+      "alias": "bankid",
+      "displayName": "BankID",
+      "providerId": "oidc",
+      "enabled": true,
+      "trustEmail": false,
+      "storeToken": false,
+      "addReadTokenRoleOnCreate": false,
+      "linkOnly": false,
+      "hideOnLogin": false,
+      "firstBrokerLoginFlowAlias": "bankid unknown person",
+      "config": {
+        "issuer": "${BANKID_ISSUER:https://localhost:8443/realms/bankid-sim}",
+        "authorizationUrl": "${BANKID_AUTHORIZATION_URL:https://localhost:8443/realms/bankid-sim/protocol/openid-connect/auth}",
+        "tokenUrl": "${BANKID_TOKEN_URL:https://keycloak:8443/realms/bankid-sim/protocol/openid-connect/token}",
+        "jwksUrl": "${BANKID_JWKS_URL:https://keycloak:8443/realms/bankid-sim/protocol/openid-connect/certs}",
+        "useJwksUrl": "true",
+        "validateSignature": "true",
+        "clientId": "${BANKID_CLIENT_ID:nordicbank}",
+        "clientSecret": "${BANKID_CLIENT_SECRET}",
+        "clientAuthMethod": "client_secret_basic",
+        "defaultScope": "${BANKID_SCOPE:openid}",
+        "pkceEnabled": "true",
+        "pkceMethod": "S256",
+        "prompt": "login",
+        "passMaxAge": "true",
+        "disableUserInfo": "true",
+        "syncMode": "IMPORT",
+        "guiOrder": "1"
+      }
+    }
+  ],
+  "authenticationFlows": [
+    {
+      "alias": "bankid unknown person",
+      "description": "Someone with BankID who isn't a customer. The bank links BankID to a customer when it takes them on, so nobody is made here.",
+      "providerId": "basic-flow",
+      "topLevel": true,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "authenticator": "deny-access-authenticator",
+          "authenticatorFlow": false,
+          "requirement": "REQUIRED",
+          "priority": 10,
+          "userSetupAllowed": false
+        }
+      ]
+    },
+    {
+      "id": "9b4d2f60-3c1e-4a7b-8d52-6e0f1a9c4b10",
+      "alias": "staff browser",
+      "description": "Login for customer support and supervision: password, then a one-time code. Bound to the support app only.",
+      "providerId": "basic-flow",
+      "topLevel": true,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "authenticator": "auth-cookie",
+          "authenticatorFlow": false,
+          "requirement": "ALTERNATIVE",
+          "priority": 10,
+          "userSetupAllowed": false
+        },
+        {
+          "authenticatorFlow": true,
+          "flowAlias": "staff forms",
+          "requirement": "ALTERNATIVE",
+          "priority": 20,
+          "userSetupAllowed": false
+        }
+      ]
+    },
+    {
+      "alias": "staff forms",
+      "description": "Each step runs when the login asks for its level and the session doesn't have it yet.",
+      "providerId": "basic-flow",
+      "topLevel": false,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "authenticatorFlow": true,
+          "flowAlias": "staff password",
+          "requirement": "CONDITIONAL",
+          "priority": 10,
+          "userSetupAllowed": false
+        },
+        {
+          "authenticatorFlow": true,
+          "flowAlias": "staff one-time code",
+          "requirement": "CONDITIONAL",
+          "priority": 20,
+          "userSetupAllowed": false
+        }
+      ]
+    },
+    {
+      "alias": "staff password",
+      "description": "Level 1, password",
+      "providerId": "basic-flow",
+      "topLevel": false,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "authenticator": "conditional-level-of-authentication",
+          "authenticatorConfig": "staff level 1",
+          "authenticatorFlow": false,
+          "requirement": "REQUIRED",
+          "priority": 10,
+          "userSetupAllowed": false
+        },
+        {
+          "authenticator": "auth-username-password-form",
+          "authenticatorFlow": false,
+          "requirement": "REQUIRED",
+          "priority": 20,
+          "userSetupAllowed": false
+        }
+      ]
+    },
+    {
+      "alias": "staff one-time code",
+      "description": "Level 2, a one-time code from an authenticator app",
+      "providerId": "basic-flow",
+      "topLevel": false,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "authenticator": "conditional-level-of-authentication",
+          "authenticatorConfig": "staff level 2",
+          "authenticatorFlow": false,
+          "requirement": "REQUIRED",
+          "priority": 10,
+          "userSetupAllowed": false
+        },
+        {
+          "authenticator": "auth-otp-form",
+          "authenticatorFlow": false,
+          "requirement": "REQUIRED",
+          "priority": 20,
+          "userSetupAllowed": false
+        }
+      ]
+    }
+  ],
+  "authenticatorConfig": [
+    {
+      "alias": "staff level 1",
+      "config": {
+        "loa-condition-level": "1",
+        "loa-max-age": "36000"
+      }
+    },
+    {
+      "alias": "staff level 2",
+      "config": {
+        "loa-condition-level": "2",
+        "loa-max-age": "300"
+      }
+    }
+  ],
+  "users": [
+    {
+      "id": "3f9a7c2e-5b1d-4e8a-9c6f-2d4b8e1a7c01",
+      "username": "kari.nordmann",
+      "email": "kari.nordmann@example.com",
+      "firstName": "Kari",
+      "lastName": "Nordmann",
+      "enabled": true,
+      "emailVerified": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${KARI_PASSWORD}",
+          "temporary": false
+        }
+      ],
+      "federatedIdentities": [
+        {
+          "identityProvider": "bankid",
+          "userId": "7a3e5c10-2b4f-4d8e-9a61-0c5f8e2d1b01",
+          "userName": "14838540296"
+        }
+      ],
+      "realmRoles": [
+        "customer"
+      ],
+      "clientRoles": {
+        "account": [
+          "manage-consent",
+          "view-applications"
+        ]
+      }
+    },
+    {
+      "id": "3f9a7c2e-5b1d-4e8a-9c6f-2d4b8e1a7c02",
+      "username": "ola.nordmann",
+      "email": "ola.nordmann@example.com",
+      "firstName": "Ola",
+      "lastName": "Nordmann",
+      "enabled": true,
+      "emailVerified": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${OLA_PASSWORD}",
+          "temporary": false
+        }
+      ],
+      "federatedIdentities": [
+        {
+          "identityProvider": "bankid",
+          "userId": "7a3e5c10-2b4f-4d8e-9a61-0c5f8e2d1b02",
+          "userName": "21897951344"
+        }
+      ],
+      "realmRoles": [
+        "customer"
+      ],
+      "clientRoles": {
+        "account": [
+          "manage-consent",
+          "view-applications"
+        ]
+      }
+    },
+    {
+      "username": "service-account-ledger-service",
+      "enabled": true,
+      "serviceAccountClientId": "ledger-service",
+      "realmRoles": [
+        "reconciler"
+      ]
+    },
+    {
+      "id": "5c2e8a41-7d3b-4f19-8e6a-1b9d4c7f2a01",
+      "username": "stotte.per",
+      "email": "per.hansen@nordicbank.local",
+      "firstName": "Per",
+      "lastName": "Hansen",
+      "enabled": true,
+      "emailVerified": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${STOTTE_PASSWORD}",
+          "temporary": false
+        },
+        {
+          "type": "otp",
+          "userLabel": "Authenticator",
+          "secretData": "{\"value\":\"${STOTTE_OTP}\"}",
+          "credentialData": "{\"subType\":\"totp\",\"digits\":6,\"counter\":0,\"period\":30,\"algorithm\":\"HmacSHA1\"}"
+        }
+      ],
+      "realmRoles": [
+        "support"
+      ]
+    },
+    {
+      "id": "5c2e8a41-7d3b-4f19-8e6a-1b9d4c7f2a02",
+      "username": "tilsyn.anne",
+      "email": "anne.berg@nordicbank.local",
+      "firstName": "Anne",
+      "lastName": "Berg",
+      "enabled": true,
+      "emailVerified": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${TILSYN_PASSWORD}",
+          "temporary": false
+        },
+        {
+          "type": "otp",
+          "userLabel": "Authenticator",
+          "secretData": "{\"value\":\"${TILSYN_OTP}\"}",
+          "credentialData": "{\"subType\":\"totp\",\"digits\":6,\"counter\":0,\"period\":30,\"algorithm\":\"HmacSHA1\"}"
+        }
+      ],
+      "realmRoles": [
+        "auditor"
+      ]
+    },
+    {
+      "username": "drift.admin",
+      "email": "drift@nordicbank.local",
+      "firstName": "Drift",
+      "lastName": "NordicBank",
+      "enabled": true,
+      "emailVerified": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${DRIFT_ADMIN_PASSWORD}",
+          "temporary": false
+        }
+      ],
+      "clientRoles": {
+        "grafana": [
+          "admin"
+        ]
+      }
+    }
+  ]
+}

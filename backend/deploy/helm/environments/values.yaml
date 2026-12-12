@@ -1,0 +1,26 @@
+# Where the nordicbank chart and our images are. On the compose network of compose.k8s.yaml.
+chartRepo: http://172.31.250.11:8080
+registry: 172.31.250.10:5000
+
+# false: the deploy step pushes our images as latest, and Kargo watches their digests as well as the chart.
+# true: CI built the images and put their tag in the chart it published, so Kargo only watches the chart and
+# each build is one piece of freight.
+imagesFromChart: false
+
+# The chart version an environment's Application starts at, before Kargo has promoted anything to it. The
+# deploy step sets it. After that Kargo owns the version and the image digests.
+initialChartVersion: ""
+
+# In promotion order: a build goes to dev by itself, then to test, and to prod only when someone promotes it
+# in Kargo. Each environment is the whole stack in a namespace of its own, nordicbank-<name>, with its own
+# values file in the nordicbank chart. Only dev is on by default, since a laptop has memory for one copy.
+environments:
+  - name: dev
+    enabled: true
+    autoPromote: true
+  - name: test
+    enabled: false
+    autoPromote: true
+  - name: prod
+    enabled: false
+    autoPromote: false

@@ -1,0 +1,10 @@
+# dev: what every build reaches first. One copy of each, so it fits on a laptop next to Argo CD and Kargo, and
+# it has the host ports, so https://localhost:3000 is dev.
+exposeOnHost: true
+demoData: true
+
+replicas:
+  accountService: 1
+  ledgerService: 1
+  customerPortal: 1
+  web: 1

@@ -1,0 +1,271 @@
+{{- /*
+Grafana on the host's port 3001. The data source, the dashboard and the alerts come from backend/infra/grafana.
+The only way in is a Keycloak login with one of the grafana client's roles.
+*/ -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: grafana
+  labels:
+    {{- include "nb.labels" "grafana" | nindent 4 }}
+  annotations:
+    {{- include "nb.wave" 3 | nindent 4 }}
+spec:
+  selector:
+    {{- include "nb.selector" "grafana" | nindent 4 }}
+  ports:
+    - name: https
+      port: 3000
+---
+{{ include "nb.publicService" (dict "root" $ "name" "grafana" "port" .Values.ports.grafana "targetPort" 3000) }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: grafana
+  labels:
+    {{- include "nb.labels" "grafana" | nindent 4 }}
+  annotations:
+    {{- include "nb.wave" 3 | nindent 4 }}
+spec:
+  progressDeadlineSeconds: 1800
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "nb.selector" "grafana" | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "nb.labels" "grafana" | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        fsGroup: 2000
+      initContainers:
+        {{- include "nb.baoToolsInit" . | nindent 8 }}
+      containers:
+        - name: grafana
+          image: {{ .Values.thirdParty.grafana }}
+          command:
+            - sh
+            - /opt/bao/with-secrets.sh
+            - GF_SECURITY_ADMIN_PASSWORD=grafana/admin#password
+            - GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET=grafana/oauth#secret
+            - --
+            - /run.sh
+          securityContext:
+            allowPrivilegeEscalation: false
+          env:
+            {{- include "nb.openbaoEnv" . | nindent 12 }}
+            - name: BAO_ROLE
+              value: grafana
+            - name: BAO_CLIENT_CERT
+              value: /certs/client.crt
+            - name: BAO_CLIENT_KEY
+              value: /certs/client.key
+            - name: GF_SERVER_PROTOCOL
+              value: https
+            - name: GF_SERVER_CERT_FILE
+              value: /certs/client.crt
+            - name: GF_SERVER_CERT_KEY
+              value: /certs/client.key
+            - name: GF_SERVER_ROOT_URL
+              value: {{ .Values.public.grafana }}
+            - name: GF_SECURITY_ADMIN_USER
+              value: admin
+            - name: GF_SECURITY_COOKIE_SECURE
+              value: "true"
+            - name: GF_SECURITY_DISABLE_GRAVATAR
+              value: "true"
+            - name: GF_USERS_ALLOW_SIGN_UP
+              value: "false"
+            - name: GF_AUTH_ANONYMOUS_ENABLED
+              value: "false"
+            - name: GF_AUTH_DISABLE_LOGIN_FORM
+              value: "true"
+            - name: GF_AUTH_BASIC_ENABLED
+              value: "false"
+            - name: GF_AUTH_OAUTH_AUTO_LOGIN
+              value: "true"
+            - name: GF_AUTH_GENERIC_OAUTH_ENABLED
+              value: "true"
+            - name: GF_AUTH_GENERIC_OAUTH_NAME
+              value: Keycloak
+            - name: GF_AUTH_GENERIC_OAUTH_CLIENT_ID
+              value: grafana
+            - name: GF_AUTH_GENERIC_OAUTH_SCOPES
+              value: openid profile
+            - name: GF_AUTH_GENERIC_OAUTH_USE_PKCE
+              value: "true"
+            # The browser goes to Keycloak's public address. Grafana itself talks to it inside the cluster.
+            - name: GF_AUTH_GENERIC_OAUTH_AUTH_URL
+              value: {{ .Values.public.keycloak }}/realms/nordicbank/protocol/openid-connect/auth
+            - name: GF_AUTH_GENERIC_OAUTH_TOKEN_URL
+              value: https://keycloak:8443/realms/nordicbank/protocol/openid-connect/token
+            - name: GF_AUTH_GENERIC_OAUTH_API_URL
+              value: https://keycloak:8443/realms/nordicbank/protocol/openid-connect/userinfo
+            - name: GF_AUTH_GENERIC_OAUTH_LOGIN_ATTRIBUTE_PATH
+              value: preferred_username
+            - name: GF_AUTH_GENERIC_OAUTH_EMAIL_ATTRIBUTE_PATH
+              value: email
+            # No role, no Grafana. Kari and Ola have none.
+            - name: GF_AUTH_GENERIC_OAUTH_ROLE_ATTRIBUTE_PATH
+              value: contains(roles[*], 'admin') && 'Admin' || contains(roles[*], 'viewer') && 'Viewer' || ''
+            - name: GF_AUTH_GENERIC_OAUTH_ROLE_ATTRIBUTE_STRICT
+              value: "true"
+            - name: GF_AUTH_GENERIC_OAUTH_ALLOW_SIGN_UP
+              value: "true"
+            - name: GF_AUTH_SIGNOUT_REDIRECT_URL
+              value: {{ .Values.public.keycloak }}/realms/nordicbank/protocol/openid-connect/logout?client_id=grafana&post_logout_redirect_uri={{ printf "%s/login" .Values.public.grafana | urlquery }}
+            # Nothing is fetched from or sent to grafana.com.
+            - name: GF_PLUGINS_PREINSTALL_DISABLED
+              value: "true"
+            - name: GF_ANALYTICS_REPORTING_ENABLED
+              value: "false"
+            - name: GF_ANALYTICS_CHECK_FOR_UPDATES
+              value: "false"
+            - name: GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES
+              value: "false"
+            - name: GF_NEWS_NEWS_FEED_ENABLED
+              value: "false"
+            # Alerts go by mail to Mailpit, over STARTTLS. Go reads the CA to trust from SSL_CERT_FILE.
+            - name: GF_SMTP_ENABLED
+              value: "true"
+            - name: GF_SMTP_HOST
+              value: mailpit:1025
+            - name: GF_SMTP_FROM_ADDRESS
+              value: grafana@nordicbank.local
+            - name: GF_SMTP_FROM_NAME
+              value: NordicBank Grafana
+            - name: GF_SMTP_STARTTLS_POLICY
+              value: MandatoryStartTLS
+            - name: SSL_CERT_FILE
+              value: /certs/ca.crt
+          ports:
+            - containerPort: 3000
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: 3000
+              scheme: HTTPS
+            periodSeconds: 10
+            timeoutSeconds: 10
+            failureThreshold: 6
+          resources:
+            {{- toYaml .Values.resources.small | nindent 12 }}
+          volumeMounts:
+            - name: dashboard-providers
+              mountPath: /etc/grafana/provisioning/dashboards
+              readOnly: true
+            - name: datasources
+              mountPath: /etc/grafana/provisioning/datasources
+              readOnly: true
+            - name: alerting
+              mountPath: /etc/grafana/provisioning/alerting
+              readOnly: true
+            - name: dashboards
+              mountPath: /var/lib/grafana/dashboards
+              readOnly: true
+            {{- include "nb.certsMount" . | nindent 12 }}
+            {{- include "nb.baoToolsMount" . | nindent 12 }}
+      volumes:
+        - name: dashboard-providers
+          configMap:
+            name: grafana-dashboard-providers
+        - name: datasources
+          configMap:
+            name: grafana-datasources
+        - name: alerting
+          configMap:
+            name: grafana-alerting
+        - name: dashboards
+          configMap:
+            name: grafana-dashboards
+        {{- include "nb.certsVolume" "grafana" | nindent 8 }}
+        {{- include "nb.baoToolsVolumes" . | nindent 8 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kafka-ui
+  labels:
+    {{- include "nb.labels" "kafka-ui" | nindent 4 }}
+  annotations:
+    {{- include "nb.wave" 2 | nindent 4 }}
+spec:
+  selector:
+    {{- include "nb.selector" "kafka-ui" | nindent 4 }}
+  ports:
+    - name: https
+      port: 8080
+---
+{{ include "nb.publicService" (dict "root" $ "name" "kafka-ui" "port" .Values.ports.kafkaUi "targetPort" 8080) }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kafka-ui
+  labels:
+    {{- include "nb.labels" "kafka-ui" | nindent 4 }}
+  annotations:
+    {{- include "nb.wave" 2 | nindent 4 }}
+spec:
+  progressDeadlineSeconds: 1800
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "nb.selector" "kafka-ui" | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "nb.labels" "kafka-ui" | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        fsGroup: 2000
+      containers:
+        - name: kafka-ui
+          image: {{ .Values.thirdParty.kafkaUi }}
+          securityContext:
+            allowPrivilegeEscalation: false
+          env:
+            - name: KAFKA_CLUSTERS_0_NAME
+              value: nordicbank-k8s
+            - name: KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS
+              value: kafka:9092
+            - name: KAFKA_CLUSTERS_0_PROPERTIES_SECURITY_PROTOCOL
+              value: SSL
+            - name: KAFKA_CLUSTERS_0_PROPERTIES_SSL_TRUSTSTORE_TYPE
+              value: PEM
+            - name: KAFKA_CLUSTERS_0_PROPERTIES_SSL_TRUSTSTORE_LOCATION
+              value: /certs/ca.crt
+            - name: KAFKA_CLUSTERS_0_PROPERTIES_SSL_KEYSTORE_TYPE
+              value: PEM
+            - name: KAFKA_CLUSTERS_0_PROPERTIES_SSL_KEYSTORE_LOCATION
+              value: /certs/client.pem
+            - name: SERVER_SSL_ENABLED
+              value: "true"
+            - name: SERVER_SSL_CERTIFICATE
+              value: /certs/client.pem
+            - name: SERVER_SSL_CERTIFICATE_PRIVATE_KEY
+              value: /certs/client.pem
+            - name: JAVA_OPTS
+              value: -XX:MaxRAMPercentage=60
+          ports:
+            - containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /actuator/health
+              port: 8080
+              scheme: HTTPS
+            periodSeconds: 10
+            failureThreshold: 30
+            timeoutSeconds: 10
+          resources:
+            {{- toYaml .Values.resources.java | nindent 12 }}
+          volumeMounts:
+            {{- include "nb.certsMount" . | nindent 12 }}
+      volumes:
+        {{- include "nb.certsVolume" "kafka-ui" | nindent 8 }}

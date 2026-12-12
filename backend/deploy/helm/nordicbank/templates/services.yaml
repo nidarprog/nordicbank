@@ -1,0 +1,210 @@
+{{- /*
+account-service, ledger-service, the portal's backend and the support app's (the same image), with the OpenTelemetry agent, HTTPS on 8443 with their
+own certificate, and more than one copy. A rolling update starts the new copy before it stops an old one.
+*/ -}}
+{{- define "nb.javaService" -}}
+{{- $root := .root -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .name }}
+  labels:
+    {{- include "nb.labels" .name | nindent 4 }}
+  annotations:
+    {{- include "nb.wave" .wave | nindent 4 }}
+spec:
+  selector:
+    {{- include "nb.selector" .name | nindent 4 }}
+  ports:
+    - name: https
+      port: 8443
+---
+{{- if .publicPort }}
+{{ include "nb.publicService" (dict "root" $root "name" .name "port" .publicPort "targetPort" 8443) }}
+---
+{{- end }}
+{{- $replicas := index $root.Values.replicas .key }}
+{{- if gt (int $replicas) 1 }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ .name }}
+  labels:
+    {{- include "nb.labels" .name | nindent 4 }}
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      {{- include "nb.selector" .name | nindent 6 }}
+---
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .name }}
+  labels:
+    {{- include "nb.labels" .name | nindent 4 }}
+  annotations:
+    {{- include "nb.wave" .wave | nindent 4 }}
+spec:
+  progressDeadlineSeconds: 1800
+  replicas: {{ $replicas }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      {{- include "nb.selector" .name | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "nb.labels" .name | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        # The image runs as app, 999. Kubernetes can only check a number is not root.
+        runAsUser: 999
+        runAsGroup: 999
+        runAsNonRoot: true
+        fsGroup: 2000
+      # Spread the copies when there is more than one node.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              {{- include "nb.selector" .name | nindent 14 }}
+      containers:
+        - name: {{ .name }}
+          image: {{ include "nb.image" (dict "root" $root "name" (.image | default .key)) }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          env:
+            - name: JAVA_TOOL_OPTIONS
+              value: -javaagent:/app/agent/opentelemetry-javaagent.jar -Djavax.net.ssl.trustStore=/certs/truststore.p12
+            - name: OTEL_CONFIG_FILE
+              value: /etc/otel/agent.yaml
+            - name: OTEL_SERVICE_NAME
+              value: {{ .name }}
+            - name: HTTPS_PORT
+              value: "8443"
+            - name: TLS_KEYSTORE
+              value: /certs/server.p12
+            - name: TLS_STORE_PASSWORD_FILE
+              value: /certs/store-password
+            - name: REDIS_URL
+              value: rediss://redis:6379
+            - name: REDIS_CA_FILE
+              value: /certs/ca.crt
+            - name: REDIS_CERT_FILE
+              value: /certs/client.pem
+            - name: KAFKA_BOOTSTRAP_SERVERS
+              value: kafka:9092
+            - name: KAFKA_CA_FILE
+              value: /certs/ca.crt
+            - name: KAFKA_CERT_FILE
+              value: /certs/client.pem
+            {{- toYaml .env | nindent 12 }}
+          ports:
+            - containerPort: 8443
+          startupProbe:
+            httpGet:
+              path: /health/live
+              port: 8443
+              scheme: HTTPS
+            periodSeconds: 5
+            failureThreshold: 120
+            timeoutSeconds: 5
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: 8443
+              scheme: HTTPS
+            periodSeconds: 10
+            timeoutSeconds: 10
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /health/live
+              port: 8443
+              scheme: HTTPS
+            periodSeconds: 20
+            timeoutSeconds: 10
+            failureThreshold: 6
+          resources:
+            {{- toYaml $root.Values.resources.java | nindent 12 }}
+          volumeMounts:
+            - name: otel
+              mountPath: /etc/otel
+              readOnly: true
+            {{- include "nb.certsMount" . | nindent 12 }}
+      volumes:
+        - name: otel
+          configMap:
+            name: otel-agent
+        {{- include "nb.certsVolume" .name | nindent 8 }}
+{{- end -}}
+
+{{- $v := .Values -}}
+{{ include "nb.javaService" (dict "root" . "name" "account-service" "key" "accountService" "wave" 3
+  "publicPort" $v.ports.accountService
+  "env" (list
+    (dict "name" "DATABASE_URL" "value" "jdbc:postgresql://postgres:5432/accounts?sslmode=verify-full&sslrootcert=/certs/ca.crt")
+    (dict "name" "OPENBAO_ADDR" "value" "https://openbao:8200")
+    (dict "name" "DEMO_DATA" "value" (toString $v.demoData))
+    (dict "name" "JWT_ISSUER" "value" (printf "%s/realms/nordicbank" $v.public.keycloak))
+    (dict "name" "JWT_JWKS_URL" "value" "https://keycloak:8443/realms/nordicbank/protocol/openid-connect/certs")
+    (dict "name" "JWT_AUDIENCE" "value" "account-service")
+    (dict "name" "PUBLIC_BASE_URL" "value" $v.public.accountService)
+    (dict "name" "STEP_UP_THRESHOLD_MINOR" "value" (toString $v.stepUp.thresholdMinor))
+    (dict "name" "STEP_UP_MAX_AGE_SECONDS" "value" (toString $v.stepUp.maxAgeSeconds))
+  )) }}
+---
+{{ include "nb.javaService" (dict "root" . "name" "ledger-service" "key" "ledgerService" "wave" 3
+  "publicPort" $v.ports.ledgerService
+  "env" (list
+    (dict "name" "DATABASE_URL" "value" "jdbc:postgresql://postgres:5432/ledger?sslmode=verify-full&sslrootcert=/certs/ca.crt")
+    (dict "name" "OPENBAO_ADDR" "value" "https://openbao:8200")
+    (dict "name" "DEMO_DATA" "value" (toString $v.demoData))
+    (dict "name" "JWT_ISSUER" "value" (printf "%s/realms/nordicbank" $v.public.keycloak))
+    (dict "name" "JWT_JWKS_URL" "value" "https://keycloak:8443/realms/nordicbank/protocol/openid-connect/certs")
+    (dict "name" "JWT_AUDIENCE" "value" "ledger-service")
+    (dict "name" "PUBLIC_BASE_URL" "value" $v.public.ledgerService)
+    (dict "name" "KEYCLOAK_URL" "value" "https://keycloak:8443")
+    (dict "name" "ACCOUNT_SERVICE_URL" "value" "https://account-service:8443")
+    (dict "name" "ACCOUNT_SERVICE_PUBLIC_URL" "value" $v.public.accountService)
+    (dict "name" "RECONCILIATION_INTERVAL_SECONDS" "value" (toString $v.reconciliationIntervalSeconds))
+  )) }}
+---
+{{ include "nb.javaService" (dict "root" . "name" "customer-portal" "key" "customerPortal" "wave" 4
+  "publicPort" 0
+  "env" (list
+    (dict "name" "OIDC_ISSUER" "value" (printf "%s/realms/nordicbank" $v.public.keycloak))
+    (dict "name" "KEYCLOAK_URL" "value" "https://keycloak:8443")
+    (dict "name" "OIDC_REDIRECT_URI" "value" (printf "%s/callback" $v.public.portal))
+    (dict "name" "ACCOUNT_SERVICE_URL" "value" "https://account-service:8443")
+    (dict "name" "ACCOUNT_SERVICE_PUBLIC_URL" "value" $v.public.accountService)
+    (dict "name" "LEDGER_SERVICE_URL" "value" "https://ledger-service:8443")
+    (dict "name" "LEDGER_SERVICE_PUBLIC_URL" "value" $v.public.ledgerService)
+    (dict "name" "SECURE_COOKIES" "value" "true")
+  )) }}
+---
+{{- /* The support app's backend: the portal image with PORTAL_STAFF=true and its own Keycloak client. */}}
+{{ include "nb.javaService" (dict "root" . "name" "support-portal" "key" "supportPortal" "image" "customerPortal" "wave" 4
+  "publicPort" 0
+  "env" (list
+    (dict "name" "PORTAL_STAFF" "value" "true")
+    (dict "name" "OIDC_ISSUER" "value" (printf "%s/realms/nordicbank" $v.public.keycloak))
+    (dict "name" "KEYCLOAK_URL" "value" "https://keycloak:8443")
+    (dict "name" "OIDC_CLIENT_ID" "value" "support-portal")
+    (dict "name" "OIDC_REDIRECT_URI" "value" (printf "%s/callback" $v.public.support))
+    (dict "name" "ACCOUNT_SERVICE_URL" "value" "https://account-service:8443")
+    (dict "name" "ACCOUNT_SERVICE_PUBLIC_URL" "value" $v.public.accountService)
+    (dict "name" "SECURE_COOKIES" "value" "true")
+    (dict "name" "REDIS_KEY_PREFIX" "value" "support")
+  )) }}
