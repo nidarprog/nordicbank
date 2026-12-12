@@ -82,7 +82,7 @@ services:
   # Makes a local CA, the servers' certificates and one client certificate per service the first time.
   # Every container only gets the volume with its own key.
   certs-init:
-    image: apache/kafka:4.3.2@sha256:852a0d49fc4e656b022e7f23785411802c9a088c78a7c5e39f33969de9c227a7
+    image: apache/kafka:4.4.0@sha256:833b867a9585a141da455dc2b57431c65cbccb27f11c91f694444cca9f777e0f
     user: "0"
     entrypoint: ["sh", "/make-certs.sh"]
     environment:
@@ -198,7 +198,7 @@ services:
       retries: 20
 
   kafka:
-    image: apache/kafka:4.3.2@sha256:852a0d49fc4e656b022e7f23785411802c9a088c78a7c5e39f33969de9c227a7
+    image: apache/kafka:4.4.0@sha256:833b867a9585a141da455dc2b57431c65cbccb27f11c91f694444cca9f777e0f
     depends_on:
       certs-init:
         condition: service_completed_successfully
@@ -247,7 +247,7 @@ services:
 
   # Creates topics and ACLs. Shares Kafka's network so it can use the localhost-only listener.
   kafka-init:
-    image: apache/kafka:4.3.2@sha256:852a0d49fc4e656b022e7f23785411802c9a088c78a7c5e39f33969de9c227a7
+    image: apache/kafka:4.4.0@sha256:833b867a9585a141da455dc2b57431c65cbccb27f11c91f694444cca9f777e0f
     network_mode: "service:kafka"
     depends_on:
       kafka:
