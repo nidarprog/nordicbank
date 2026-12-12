@@ -3,7 +3,7 @@
 # the login redirects on to the support backend, which is the portal backend run with PORTAL_STAFF=true. The
 # browser only talks to one origin and the session cookie stays first party. The build context is frontend/support.
 
-FROM node:26.14.0-alpine@sha256:454d0b047f8c94058fee4e5c4c05c6ff84eb61989321c334cbb6f343f295a9eb AS build
+FROM node:26.15.0-alpine@sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e AS build
 WORKDIR /web
 COPY package.json package-lock.json ./
 # No install scripts: a package can't run code just by being installed.
